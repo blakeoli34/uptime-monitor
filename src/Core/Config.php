@@ -21,6 +21,9 @@ class Config {
                 'url' => self::env('APP_URL', 'http://localhost'),
                 'debug' => self::env('APP_DEBUG', false),
             ],
+            'api' => [
+                'key' => self::env('API_KEY', ''),
+            ],
             'db' => [
                 'host' => self::env('DB_HOST', 'localhost'),
                 'name' => self::env('DB_NAME', 'uptimemonitor'),

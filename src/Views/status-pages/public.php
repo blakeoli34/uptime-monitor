@@ -213,7 +213,7 @@ function getStatusColor($uptime) {
                 <div class="monitor-card">
                     <div class="is-flex is-justify-content-space-between is-align-items-start">
                         <div>
-                            <h3 class="is-size-4 is-size-6-mobile has-text-weight-medium mb-2"><?= htmlspecialchars($monitor['name']) ?></h3>
+                            <h3 class="is-size-4 is-size-6-mobile has-text-weight-medium mb-2"><?= $monitor['name']; ?></h3>
                             <div class="is-flex is-align-items-center">
                                 <div class="status-indicator <?= $monitor['current_status'] ? 'pulse-green' : 'pulse-red' ?>"></div>
                                 <p class="has-text-grey"><?= number_format($monitor['total_uptime'] ?? 100, 1) ?>%</p>

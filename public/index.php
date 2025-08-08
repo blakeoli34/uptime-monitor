@@ -84,6 +84,10 @@ set_exception_handler(function($exception) {
 // Initialize router
 $router = new Router();
 
+// API Route
+$router->add('GET', '/uptime-api/monitor-statuses', 'ApiController@getMonitorStatuses');
+$router->add('GET', '/uptime-api/status', 'ApiController@getStatus');
+
 // Auth routes
 $router->add('GET', '/login', 'AuthController@showLogin');
 $router->add('POST', '/login', 'AuthController@login');
