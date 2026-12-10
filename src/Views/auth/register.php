@@ -1,71 +1,36 @@
-<?php
-use \Core\CSRF;
-?>
-<div class="columns is-centered">
-    <div class="column is-one-third">
-        <div class="box">
-            <h1 class="title has-text-centered">Register</h1>
-            <p class="is-size-7 has-text-centered mb-4">This software is only available to<br>Jointly Studios employees and clients</p>
-            
+<div class="auth">
+    <?php require __DIR__ . '/_art.php'; ?>
+    <div class="auth-form">
+        <div class="auth-card" data-reveal>
+            <h2>Create your account</h2>
+            <p>For Jointly Studios team members and clients.</p>
             <?php if (isset($_GET['invite']) && $_GET['invite'] === 'jointly'): ?>
-            <form method="POST" action="/register">
-                <?= \Core\CSRF::getFormField() ?>
-                <div class="field">
-                    <label class="label">Username</label>
-                    <div class="control has-icons-left">
-                        <input class="input" type="text" name="username" required autofocus>
-                        <span class="icon is-small is-left">
-                            <i class="fas fa-user"></i>
-                        </span>
+                <form method="POST" action="/register" class="form-grid">
+                    <?= \Core\CSRF::getFormField() ?>
+                    <div class="field">
+                        <label class="label" for="username">Username</label>
+                        <div class="input-icon"><?= icon('user') ?><input class="input" type="text" id="username" name="username" autocomplete="username" required autofocus></div>
                     </div>
-                </div>
-
-                <div class="field">
-                    <label class="label">Email</label>
-                    <div class="control has-icons-left">
-                        <input class="input" type="email" name="email" required>
-                        <span class="icon is-small is-left">
-                            <i class="fas fa-envelope"></i>
-                        </span>
+                    <div class="field">
+                        <label class="label" for="email">Email</label>
+                        <input class="input" type="email" id="email" name="email" autocomplete="email" required>
                     </div>
-                </div>
-
-                <div class="field">
-                    <label class="label">Password</label>
-                    <div class="control has-icons-left">
-                        <input class="input" type="password" name="password" required>
-                        <span class="icon is-small is-left">
-                            <i class="fas fa-lock"></i>
-                        </span>
+                    <div class="field">
+                        <label class="label" for="password">Password</label>
+                        <div class="input-icon"><?= icon('lock') ?><input class="input" type="password" id="password" name="password" autocomplete="new-password" required minlength="6"></div>
                     </div>
-                </div>
-
-                <div class="field">
-                    <label class="label">Confirm Password</label>
-                    <div class="control has-icons-left">
-                        <input class="input" type="password" name="password_confirmation" required>
-                        <span class="icon is-small is-left">
-                            <i class="fas fa-lock"></i>
-                        </span>
+                    <div class="field">
+                        <label class="label" for="password_confirmation">Confirm password</label>
+                        <div class="input-icon"><?= icon('lock') ?><input class="input" type="password" id="password_confirmation" name="password_confirmation" autocomplete="new-password" required></div>
                     </div>
-                </div>
-
-                <div class="field">
-                    <div class="control">
-                        <button class="button is-primary is-fullwidth">
-                            Register
-                        </button>
-                    </div>
-                </div>
-            </form>
-            <p class="has-text-centered mt-4">
-                Already have an account? <a href="/login">Login</a>
-            </p>
+                    <button class="btn btn--primary btn--block" style="height:48px">Create account <?= icon('arrow-right', 'icon-sm') ?></button>
+                    <p class="muted" style="text-align:center;font-size:14px">Already have an account? <a href="/login" style="color:var(--brand-deep);font-weight:600">Sign in</a></p>
+                </form>
             <?php else: ?>
-            <div class="has-text-centered">
-                <p class="has-text-grey mb-4">Registration is currently by invite only.</p>
-                <a href="/login" class="button is-primary">Login</a>
-            </div>
+                <div class="card card-pad" style="text-align:center">
+                    <p class="muted" style="margin-bottom:16px">Registration is by invite only.</p>
+                    <a href="/login" class="btn btn--primary">Go to sign in</a>
+                </div>
             <?php endif; ?>
         </div>
     </div>

@@ -1,121 +1,134 @@
-<div class="content">
-    <h1 class="title">Dashboard</h1>
+<?php
+use Core\Time;
 
-    <!-- Overview Cards -->
-    <div class="columns is-multiline">
-        <div class="column is-one-third">
-            <div class="box has-text-centered">
-                <p class="heading">Total Monitors</p>
-                <p class="title"><?= $stats['total'] ?></p>
-            </div>
-        </div>
-        <div class="column is-one-third">
-            <div class="box has-text-centered has-background-success-light">
-                <p class="heading">Monitors Up</p>
-                <p class="title has-text-success"><?= $stats['up'] ?></p>
-            </div>
-        </div>
-        <div class="column is-one-third">
-            <div class="box has-text-centered has-background-danger-light">
-                <p class="heading">Monitors Down</p>
-                <p class="title has-text-danger"><?= $stats['down'] ?></p>
-            </div>
+$total = $stats['total'];
+$up = $stats['up'];
+$down = $stats['down'];
+$pctUp = $total > 0 ? round($up / $total * 100) : 100;
+$heroTone = $down === 0 ? '' : ($down >= max(1, ceil($total / 2)) ? 'is-down' : 'is-warn');
+$firstName = $currentUser['username'] ?? '';
+?>
+<section class="hero-card <?= $heroTone ?>" data-reveal>
+    <span class="blob blob-a"></span>
+    <span class="blob blob-b"></span>
+
+    <div class="ring" aria-hidden="true">
+        <svg viewBox="0 0 120 120" data-ring="<?= $pctUp ?>">
+            <defs>
+                <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#ffffff"/>
+                    <stop offset="100%" stop-color="<?= $down === 0 ? '#9ff0bd' : '#ffd1d5' ?>"/>
+                </linearGradient>
+            </defs>
+            <circle class="ring-track" cx="60" cy="60" r="50" fill="none" stroke-width="11"/>
+            <circle class="ring-fill" cx="60" cy="60" r="50" fill="none" stroke-width="11"/>
+        </svg>
+        <div class="ring-label">
+            <strong data-count="<?= $up ?>"><?= $up ?></strong>
+            <span>of <?= $total ?> up</span>
         </div>
     </div>
 
-    <!-- Quick Actions -->
-    <div class="buttons mb-5">
-        <a href="/monitors/add" class="button">
-            <span class="icon">
-                <i class="fas fa-plus"></i>
-            </span>
-            <span>Add Monitor</span>
-        </a>
-        <a href="/status-pages/add" class="button">
-            <span class="icon">
-                <i class="fas fa-plus"></i>
-            </span>
-            <span>Add Status Page</span>
-        </a>
+    <div class="hero-copy">
+        <span class="eyebrow"><?= e($greeting) ?>, <?= e($firstName) ?></span>
+        <?php if ($down === 0): ?>
+            <h2 style="margin-top:10px">Everything is up and running smoothly.</h2>
+            <p>All <?= $total ?> monitors passed their latest checks. We’ll ping your webhooks the moment that changes.</p>
+        <?php else: ?>
+            <h2 style="margin-top:10px"><?= $down ?> monitor<?= $down === 1 ? ' is' : 's are' ?> down right now.</h2>
+            <p>
+                <?php foreach (array_slice($downMonitors, 0, 3) as $i => $m): ?>
+                    <?= $i > 0 ? ' · ' : '' ?><strong><?= e($m['name']) ?></strong> for <?= Time::since($m['status_since'], false) ?>
+                <?php endforeach; ?>
+            </p>
+        <?php endif; ?>
+        <div class="hero-actions">
+            <a href="/monitors/add" class="btn btn--primary"><?= icon('plus') ?> Add monitor</a>
+            <a href="/monitors" class="btn">View monitors <?= icon('arrow-right', 'icon-sm') ?></a>
+        </div>
     </div>
+</section>
 
-    <div class="columns">
-        <!-- Recent Incidents -->
-        <div class="column is-half">
-            <div class="box">
-                <h2 class="title is-4">Recent Incidents</h2>
-                <?php if (empty($recentIncidents)): ?>
-                    <p class="has-text-grey">No incidents in the last 7 days.</p>
-                <?php else: ?>
-                    <table class="table is-fullwidth">
-                    <thead>
-                            <tr>
-                                <th>Monitor</th>
-                                <th>Started At</th>
-                                <th>Duration</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($recentIncidents as $incident): ?>
-                            <tr>
-                                <td><?= e($incident['name']) ?></td>
-                                <td><?= \Core\Time::format($incident['started_at'], 'n/j/Y g:ia') ?></td>
-                                <td>
-                                    <?php if ($incident['ended_at']): ?>
-                                        <?= \Core\Time::duration($incident['duration_seconds'], false) ?>
-                                    <?php else: ?>
-                                        <span class="has-text-danger">Ongoing (<?= \Core\Time::duration($incident['duration_seconds'], false) ?>)</span>
-                                    <?php endif; ?>
-                                </td>
-                            </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                <?php endif; ?>
-            </div>
-        </div>
-
-        <!-- Uptime Overview -->
-        <div class="column is-half">
-            <div class="box">
-                <h2 class="title is-4">24 Hour Uptime</h2>
-                <?php if (empty($uptimeOverview)): ?>
-                    <p class="has-text-grey">No uptime data available.</p>
-                <?php else: ?>
-                    <?php foreach ($uptimeOverview as $monitor): ?>
-                        <div class="mb-4">
-                            <div class="level is-mobile">
-                                <div class="level-left">
-                                    <div class="level-item">
-                                        <p class="is-size-6"><?= e($monitor['name']) ?></p>
-                                    </div>
-                                </div>
-                                <div class="level-right">
-                                    <div class="level-item">
-                                        <p class="is-size-6 <?= $monitor['uptime_percentage'] >= 99 ? 'has-text-success' : ($monitor['uptime_percentage'] >= 95 ? 'has-text-warning' : 'has-text-danger') ?>">
-                                            <?= number_format($monitor['uptime_percentage'], 2) ?>%
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-                            <progress 
-                                class="progress <?= $monitor['uptime_percentage'] >= 99 ? 'is-success' : ($monitor['uptime_percentage'] >= 95 ? 'is-warning' : 'is-danger') ?> is-small" 
-                                value="<?= $monitor['uptime_percentage'] ?>" 
-                                max="100">
-                                <?= $monitor['uptime_percentage'] ?>%
-                            </progress>
-                        </div>
-                    <?php endforeach; ?>
-                <?php endif; ?>
-            </div>
-        </div>
+<div class="stats">
+    <div class="card stat" data-reveal style="--d:1">
+        <div class="stat-head">Active monitors <span class="stat-icon"><?= icon('monitor', 'icon-sm') ?></span></div>
+        <div class="stat-value" data-count="<?= $total ?>"><?= $total ?></div>
+    </div>
+    <div class="card stat" data-reveal style="--d:2">
+        <div class="stat-head">Operational <span class="stat-icon up"><?= icon('check', 'icon-sm') ?></span></div>
+        <div class="stat-value" data-count="<?= $up ?>"><?= $up ?></div>
+    </div>
+    <div class="card stat" data-reveal style="--d:3">
+        <div class="stat-head">Down <span class="stat-icon <?= $down ? 'down' : '' ?>"><?= icon('alert', 'icon-sm') ?></span></div>
+        <div class="stat-value" data-count="<?= $down ?>"><?= $down ?></div>
+    </div>
+    <div class="card stat" data-reveal style="--d:4">
+        <div class="stat-head">24h uptime <span class="stat-icon"><?= icon('zap', 'icon-sm') ?></span></div>
+        <div class="stat-value"><span data-count="<?= number_format($avgUptime, 2, '.', '') ?>" data-decimals="2"><?= number_format($avgUptime, 2) ?></span><small>%</small></div>
     </div>
 </div>
 
-<!-- Initialize Charts -->
-<script>
-$(document).ready(function() {
-    // Add any JavaScript for interactivity here
-    // We can add charts using Chart.js or other libraries if needed
-});
-</script>
+<div class="grid-2">
+    <section class="card card-pad" data-reveal style="--d:2">
+        <div class="card-title">
+            <h2>24-hour uptime</h2>
+            <span class="chip">Worst first</span>
+        </div>
+        <?php if (empty($uptimeOverview)): ?>
+            <p class="muted">No uptime data yet. Checks start as soon as you add a monitor.</p>
+        <?php else: ?>
+            <div class="uptime-list">
+                <?php foreach ($uptimeOverview as $i => $row):
+                    $pct = (float)$row['uptime_percentage'];
+                    $tone = uptime_tone($pct); ?>
+                    <div class="uptime-row">
+                        <div class="top">
+                            <span class="name"><span class="dot dot--<?= $tone ?>" style="width:8px;height:8px"></span><span><?= e($row['name']) ?></span></span>
+                            <span class="pct pct--<?= $tone ?>"><?= number_format($pct, 2) ?>%</span>
+                        </div>
+                        <div class="meter meter--<?= $tone ?>"><span style="--w: <?= max(2, $pct) ?>%; --i: <?= $i ?>"></span></div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+    </section>
+
+    <section class="card card-pad" data-reveal style="--d:3">
+        <div class="card-title">
+            <h2>Recent incidents</h2>
+            <span class="chip">Last 7 days</span>
+        </div>
+        <?php if (empty($recentIncidents)): ?>
+            <div class="empty" style="padding:32px 12px">
+                <div class="empty-art"><?= icon('shield', 'icon-lg') ?></div>
+                <h3>Clean week</h3>
+                <p>No incidents in the last 7 days. Nice.</p>
+            </div>
+        <?php else: ?>
+            <div class="timeline">
+                <?php foreach ($recentIncidents as $incident):
+                    $open = empty($incident['ended_at']); ?>
+                    <div class="tl-item">
+                        <span class="tl-node <?= $open ? 'is-open' : '' ?>"><?= icon($open ? 'alert' : 'check') ?></span>
+                        <div class="tl-body">
+                            <div class="tl-top">
+                                <strong><?= e($incident['name']) ?></strong>
+                                <time datetime="<?= e(Time::iso($incident['started_at'])) ?>"><?= Time::format($incident['started_at'], 'M j · g:ia') ?></time>
+                            </div>
+                            <div class="tl-meta">
+                                <?php if ($open): ?>
+                                    <span class="pill pill--down"><span class="dot dot--down"></span>Ongoing · <?= Time::duration($incident['duration_seconds'], false) ?></span>
+                                <?php else: ?>
+                                    <span class="pill pill--up">Resolved after <?= Time::duration($incident['duration_seconds'], false) ?></span>
+                                <?php endif; ?>
+                                <?php if (!empty($incident['error_message'])): ?>
+                                    <span class="mono"><?= e($incident['error_message']) ?></span>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+    </section>
+</div>

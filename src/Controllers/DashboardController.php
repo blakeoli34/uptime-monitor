@@ -14,19 +14,36 @@ class DashboardController extends BaseController {
     }
 
     public function index() {
-        // Get monitor statistics
         $stats = $this->getMonitorStats();
-        
-        // Get recent incidents
         $recentIncidents = $this->getRecentIncidents();
-        
-        // Get uptime overview
         $uptimeOverview = $this->getUptimeOverview();
 
+        // Worst first, so problems are at the top.
+        usort($uptimeOverview, fn($a, $b) => $a['uptime_percentage'] <=> $b['uptime_percentage']);
+        $avgUptime = $uptimeOverview
+            ? array_sum(array_column($uptimeOverview, 'uptime_percentage')) / count($uptimeOverview)
+            : 100.0;
+
+        $downMonitors = $this->db->query(
+            "SELECT m.id, m.name, ms.status_since, ms.last_error_message
+             FROM monitors m
+             JOIN monitor_status ms ON ms.monitor_id = m.id
+             WHERE m.user_id = ? AND m.active = 1 AND ms.current_status = 0
+             ORDER BY ms.status_since ASC",
+            [$this->auth->getCurrentUser()['id']]
+        )->fetchAll();
+
+        $hour = (int)(new \DateTimeImmutable('now', Time::tz()))->format('G');
+        $greeting = $hour < 12 ? 'Good morning' : ($hour < 18 ? 'Good afternoon' : 'Good evening');
+
         $this->view('dashboard/index', [
+            'pageTitle' => 'Dashboard',
             'stats' => $stats,
             'recentIncidents' => $recentIncidents,
             'uptimeOverview' => $uptimeOverview,
+            'avgUptime' => $avgUptime,
+            'downMonitors' => $downMonitors,
+            'greeting' => $greeting,
         ]);
     }
 
@@ -36,7 +53,7 @@ class DashboardController extends BaseController {
         $sql = "SELECT 
             COUNT(m.id) as total_monitors,
             SUM(CASE WHEN ms.current_status = 1 THEN 1 ELSE 0 END) as monitors_up,
-            SUM(CASE WHEN ms.current_status = 0 OR ms.current_status IS NULL THEN 1 ELSE 0 END) as monitors_down
+            SUM(CASE WHEN ms.current_status = 0 THEN 1 ELSE 0 END) as monitors_down
         FROM monitors m
         LEFT JOIN monitor_status ms ON m.id = ms.monitor_id
         WHERE m.user_id = ? AND m.active = 1";
@@ -44,9 +61,9 @@ class DashboardController extends BaseController {
         $result = $this->db->query($sql, [$userId])->fetch();
         
         return [
-            'total' => $result['total_monitors'] ?? 0,
-            'up' => $result['monitors_up'] ?? 0,
-            'down' => $result['monitors_down'] ?? 0
+            'total' => (int)($result['total_monitors'] ?? 0),
+            'up' => (int)($result['monitors_up'] ?? 0),
+            'down' => (int)($result['monitors_down'] ?? 0)
         ];
     }
     

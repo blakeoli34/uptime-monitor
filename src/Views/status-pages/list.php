@@ -1,166 +1,75 @@
-<div class="content">
-    <div class="level">
-        <div class="level-left">
-            <div class="level-item">
-                <h1 class="title">Status Pages</h1>
-            </div>
-        </div>
-        <div class="level-right">
-            <div class="level-item">
-                <a href="/status-pages/add" class="button">
-                    <span class="icon">
-                        <i class="fas fa-plus"></i>
-                    </span>
-                    <span>Add Status Page</span>
-                </a>
-            </div>
-        </div>
+<?php
+$appUrl = rtrim($config['app']['url'], '/');
+?>
+<div class="page-head" data-reveal>
+    <div>
+        <span class="eyebrow"><?= icon('broadcast', 'icon-sm') ?> Status pages</span>
+        <h1>Share the good news</h1>
+        <p>Public pages your clients can check any time, with 90 days of uptime history and incidents.</p>
     </div>
+    <div class="actions">
+        <a href="/status-pages/add" class="btn btn--primary"><?= icon('plus') ?> New status page</a>
+    </div>
+</div>
 
-    <?php if (empty($pages)): ?>
-        <div class="box has-text-centered">
-            <p class="has-text-grey">No status pages found. Create your first status page to share your monitors' status!</p>
-            <a href="/status-pages/add" class="button is-primary is-outlined mt-4">Create Status Page</a>
-        </div>
-    <?php else: ?>
-        <div class="columns is-multiline">
-            <?php foreach ($pages as $page): ?>
-                <div class="column is-one-third">
-                    <div class="box">
-                        <!-- Header -->
-                        <div class="level is-mobile mb-2">
-                            <div class="level-left">
-                                <div class="level-item">
-                                    <span class="icon-text">
-                                        <span class="icon">
-                                            <i class="fas fa-signal"></i>
-                                        </span>
-                                        <span class="has-text-weight-bold"><?= e($page['name']) ?></span>
-                                    </span>
-                                </div>
-                            </div>
-                            <div class="level-right">
-                                <div class="level-item">
-                                    <div class="dropdown is-right is-hoverable">
-                                        <div class="dropdown-trigger">
-                                            <button class="button is-small is-ghost" aria-label="more options">
-                                                <span class="icon">
-                                                    <i class="fas fa-ellipsis-v"></i>
-                                                </span>
-                                            </button>
-                                        </div>
-                                        <div class="dropdown-menu">
-                                            <div class="dropdown-content">
-                                                <a href="/status/<?= e($page['slug']) ?>" target="_blank" class="dropdown-item">
-                                                    <span class="icon-text">
-                                                        <span class="icon"><i class="fas fa-external-link-alt"></i></span>
-                                                        <span>View Page</span>
-                                                    </span>
-                                                </a>
-                                                <a href="/status-pages/<?= $page['id'] ?>/edit" class="dropdown-item">
-                                                    <span class="icon-text">
-                                                        <span class="icon"><i class="fas fa-edit"></i></span>
-                                                        <span>Edit</span>
-                                                    </span>
-                                                </a>
-                                                <hr class="dropdown-divider">
-                                                <a href="#" class="dropdown-item has-text-danger" 
-                                                   onclick="confirmDelete(<?= (int)$page['id'] ?>, <?= e(json_encode($page['name'])) ?>)">
-                                                    <span class="icon-text">
-                                                        <span class="icon"><i class="fas fa-trash"></i></span>
-                                                        <span>Delete</span>
-                                                    </span>
-                                                </a>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- URL -->
-                        <p class="has-text-grey is-size-7 mb-3">
-                            <span class="icon-text">
-                                <span class="icon">
-                                    <i class="fas fa-link"></i>
-                                </span>
-                                <span><?= e($config['app']['url']) ?>/status/<?= htmlspecialchars($page['slug']) ?></span>
-                            </span>
-                        </p>
-
-                        <!-- Description -->
-                        <?php if (!empty($page['description'])): ?>
-                            <p class="has-text-grey mb-3"><?= e($page['description']) ?></p>
-                        <?php endif; ?>
-
-                        <!-- Tags/Status -->
-                        <div class="field is-grouped is-grouped-multiline">
-                            <div class="control">
-                                <div class="tags has-addons">
-                                    <span class="tag">Status</span>
-                                    <span class="tag <?= $page['is_public'] ? 'is-success' : 'is-warning' ?>">
-                                        <?= $page['is_public'] ? 'Public' : 'Private' ?>
-                                    </span>
-                                </div>
-                            </div>
-                            <div class="control">
-                                <div class="tags has-addons">
-                                    <span class="tag">Monitors</span>
-                                    <span class="tag is-dark">
-                                        <?= $page['monitor_count'] ?? '0' ?>
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
+<?php if (empty($pages)): ?>
+    <div class="card empty" data-reveal>
+        <div class="empty-art"><?= icon('broadcast', 'icon-lg') ?></div>
+        <h3>No status pages yet</h3>
+        <p>Group monitors into a public page you can share with clients or put on a custom domain.</p>
+        <a href="/status-pages/add" class="btn btn--primary" style="margin-top:8px"><?= icon('plus') ?> Create a status page</a>
+    </div>
+<?php else: ?>
+    <div class="card-grid">
+        <?php foreach ($pages as $i => $page):
+            $count = (int)$page['monitor_count'];
+            $downCount = (int)$page['down_count'];
+            $tone = $downCount === 0 ? '' : ($downCount >= $count ? 'is-down' : 'is-warn');
+            $slugUrl = $appUrl . '/status/' . $page['slug'];
+            $domainUrl = $page['custom_domain'] ? 'https://status.' . $page['custom_domain'] : null;
+            $publicUrl = $domainUrl ?: $slugUrl;
+        ?>
+        <article class="card card--interactive sp-card" data-reveal style="--d: <?= min($i, 8) ?>">
+            <div class="sp-preview <?= $tone ?>">
+                <strong><span class="dot"></span><?= $downCount === 0 ? 'All systems operational' : $downCount . ' of ' . $count . ' down' ?></strong>
+                <div class="menu-wrap">
+                    <button class="btn btn--ghost btn--icon btn--sm" style="color:inherit" data-menu-toggle aria-haspopup="true" aria-expanded="false" aria-label="Actions for <?= e($page['name']) ?>"><?= icon('dots') ?></button>
+                    <div class="menu" role="menu" style="color:var(--ink)">
+                        <a href="/status-pages/<?= (int)$page['id'] ?>/edit" role="menuitem"><?= icon('edit', 'icon-sm') ?> Edit page</a>
+                        <a href="<?= e($publicUrl) ?>" target="_blank" rel="noopener" role="menuitem"><?= icon('external', 'icon-sm') ?> View live</a>
+                        <hr>
+                        <button class="danger" role="menuitem"
+                                data-confirm-delete="<?= e($page['name']) ?>"
+                                data-action="/status-pages/<?= (int)$page['id'] ?>/delete"><?= icon('trash', 'icon-sm') ?> Delete</button>
                     </div>
                 </div>
-            <?php endforeach; ?>
-        </div>
-    <?php endif; ?>
-</div>
+            </div>
 
-<!-- Delete Confirmation Modal -->
-<div class="modal" id="deleteModal">
-    <div class="modal-background"></div>
-    <div class="modal-card">
-        <header class="modal-card-head">
-            <p class="modal-card-title">Confirm Delete</p>
-            <button class="delete" aria-label="close" onclick="closeDeleteModal()"></button>
-        </header>
-        <section class="modal-card-body">
-            Are you sure you want to delete the status page "<span id="deletePageName"></span>"? This action cannot be undone.
-        </section>
-        <footer class="modal-card-foot">
-            <form id="deleteForm" method="POST">
-                <?= \Core\CSRF::getFormField() ?>
-                <button class="button is-danger">Delete</button>
-            </form>
-            <button class="button" onclick="closeDeleteModal()">Cancel</button>
-        </footer>
+            <div>
+                <h3><?= e($page['name']) ?></h3>
+                <?php if (!empty($page['description'])): ?>
+                    <p class="sp-desc" style="margin-top:6px"><?= e($page['description']) ?></p>
+                <?php endif; ?>
+            </div>
+
+            <div class="sp-links">
+                <?php foreach (array_filter([$domainUrl, $slugUrl]) as $url): ?>
+                    <div class="sp-link">
+                        <?= icon('link', 'icon-sm') ?>
+                        <span><?= e(preg_replace('#^https?://#', '', $url)) ?></span>
+                        <button type="button" data-copy="<?= e($url) ?>" data-tip="Copy link" aria-label="Copy link"><?= icon('copy', 'icon-sm') ?></button>
+                        <a class="go" href="<?= e($url) ?>" target="_blank" rel="noopener" data-tip="Open" aria-label="Open"><?= icon('external', 'icon-sm') ?></a>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+
+            <div class="sp-foot">
+                <span class="chip"><?= icon('monitor', 'icon-sm') ?> <?= $count ?> monitor<?= $count === 1 ? '' : 's' ?></span>
+                <span class="pill <?= $page['is_public'] ? 'pill--up' : 'pill--warn' ?>"><?= $page['is_public'] ? 'Public' : 'Private' ?></span>
+            </div>
+        </article>
+        <?php endforeach; ?>
     </div>
-</div>
+<?php endif; ?>
 
-<script>
-function confirmDelete(id, name) {
-    const modal = document.getElementById('deleteModal');
-    const form = document.getElementById('deleteForm');
-    const pageNameSpan = document.getElementById('deletePageName');
-    
-    form.action = `/status-pages/${id}/delete`;
-    pageNameSpan.textContent = name;
-    modal.classList.add('is-active');
-}
-
-function closeDeleteModal() {
-    const modal = document.getElementById('deleteModal');
-    modal.classList.remove('is-active');
-}
-
-// Close modal when clicking outside
-document.addEventListener('click', function(e) {
-    const modal = document.getElementById('deleteModal');
-    if (e.target.classList.contains('modal-background')) {
-        modal.classList.remove('is-active');
-    }
-});
-</script>
+<?php $deleteDetail = 'The page goes offline immediately. Its monitors keep running.'; require __DIR__ . '/../partials/delete-modal.php'; ?>

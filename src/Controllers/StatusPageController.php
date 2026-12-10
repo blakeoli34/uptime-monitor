@@ -17,15 +17,19 @@ class StatusPageController extends BaseController {
         $this->auth->requireLogin();
         $userId = $this->auth->getCurrentUser()['id'];
         
-        $sql = "SELECT sp.*, 
-                (SELECT COUNT(*) FROM status_page_monitors WHERE status_page_id = sp.id) as monitor_count
-                FROM status_pages sp 
-                WHERE sp.user_id = ? 
+        $sql = "SELECT sp.*,
+                    COUNT(spm.monitor_id) AS monitor_count,
+                    SUM(CASE WHEN ms.current_status = 0 THEN 1 ELSE 0 END) AS down_count
+                FROM status_pages sp
+                LEFT JOIN status_page_monitors spm ON spm.status_page_id = sp.id
+                LEFT JOIN monitor_status ms ON ms.monitor_id = spm.monitor_id
+                WHERE sp.user_id = ?
+                GROUP BY sp.id
                 ORDER BY sp.name ASC";
-        
+
         $pages = $this->db->query($sql, [$userId])->fetchAll();
-        
-        $this->view('status-pages/list', ['pages' => $pages]);
+
+        $this->view('status-pages/list', ['pages' => $pages, 'pageTitle' => 'Status pages']);
     }
 
     public function create() {
@@ -39,7 +43,8 @@ class StatusPageController extends BaseController {
         $this->view('status-pages/edit', [
             'page' => null,
             'monitors' => $monitors,
-            'isNew' => true
+            'isNew' => true,
+            'pageTitle' => 'New status page'
         ]);
     }
 
@@ -249,7 +254,7 @@ class StatusPageController extends BaseController {
             'monitors' => $monitors,
             'selectedMonitors' => $selectedMonitors,
             'isNew' => false,
-            'statusPageUrl' => "status." . $page['custom_domain']
+            'pageTitle' => 'Edit ' . $page['name']
         ]);
     }
 
@@ -420,7 +425,7 @@ class StatusPageController extends BaseController {
         $allUp = $upCount === count($monitors);
         $partialOutage = !$allUp && $upCount > 0;
 
-        $pageTitle = $page['name'] . ' - Status Page';
+        $pageTitle = $page['name'] . ' status';
 
         require __DIR__ . '/../Views/status-pages/public.php';
     }

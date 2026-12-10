@@ -3,8 +3,14 @@
 error_reporting(E_ALL);
 ini_set('display_errors', 0);
 
-// Handle static image files
 $requestUri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+
+// PHP's built-in dev server: let it serve real files (css, js, images) directly.
+if (PHP_SAPI === 'cli-server' && $requestUri !== '/' && is_file(__DIR__ . $requestUri)) {
+    return false;
+}
+
+// Handle static image files
 if (strpos($requestUri, '/images/') === 0) {
     $imagePath = __DIR__ . '/../src' . $requestUri;
     

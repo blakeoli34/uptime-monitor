@@ -1,164 +1,164 @@
 <?php
-use \Core\CSRF;
+$type = $monitor['type'] ?? 'http';
+$interval = (int)($monitor['interval_seconds'] ?? 60);
+$action = $isNew ? '/monitors/add' : '/monitors/' . (int)$monitor['id'] . '/edit';
+$types = [
+    'http' => ['icon' => 'globe', 'label' => 'Website', 'hint' => 'HTTP(S) status check'],
+    'tcp' => ['icon' => 'plug', 'label' => 'TCP port', 'hint' => 'Can we open a connection?'],
+    'ssl' => ['icon' => 'lock', 'label' => 'SSL certificate', 'hint' => 'Valid and trusted cert'],
+];
+$intervals = [60 => '1 min', 120 => '2 min', 300 => '5 min', 600 => '10 min'];
 ?>
-<div class="content">
-    <div class="columns is-centered">
-        <div class="column is-two-thirds">
-            <div class="box">
-                <h1 class="title is-4"><?= $isNew ? 'Add Monitor' : 'Edit Monitor' ?></h1>
-
-                <form method="POST" action="<?= $isNew ? '/monitors/add' : "/monitors/{$monitor['id']}/edit" ?>">
-                    <?= \Core\CSRF::getFormField() ?>
-                    <!-- Name Field -->
-                    <div class="field">
-                        <label class="label">Name</label>
-                        <div class="control">
-                            <input class="input" type="text" name="name" 
-                                value="<?= e($monitor['name'] ?? '') ?>"
-                                placeholder="My Website" required>
-                        </div>
-                        <p class="help">A friendly name to identify this monitor</p>
-                    </div>
-
-                    <!-- Monitor Type -->
-                    <div class="field">
-                        <label class="label">Type</label>
-                        <div class="control">
-                            <div class="select is-fullwidth">
-                                <select name="type" id="monitorType">
-                                    <option value="http" <?= ($monitor['type'] ?? 'http') === 'http' ? 'selected' : '' ?>>HTTP(S)</option>
-                                    <option value="tcp" <?= ($monitor['type'] ?? '') === 'tcp' ? 'selected' : '' ?>>TCP Port</option>
-                                    <option value="ssl" <?= ($monitor['type'] ?? '') === 'ssl' ? 'selected' : '' ?>>SSL Certificate</option>
-                                </select>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- URL Field -->
-                    <div class="field">
-                        <label class="label">URL/Hostname</label>
-                        <div class="control">
-                            <input class="input" type="text" name="url" id="urlInput"
-                                value="<?= htmlspecialchars($monitor['url'] ?? '') ?>"
-                                placeholder="https://example.com" required>
-                        </div>
-                        <p class="help" id="urlHelp">The full URL to monitor (including https:// for websites)</p>
-                    </div>
-
-                    <!-- Port Field (for TCP monitors) -->
-                    <div class="field" id="portField" style="display: none;">
-                        <label class="label">Port</label>
-                        <div class="control">
-                            <input class="input" type="number" name="port" 
-                                value="<?= htmlspecialchars($monitor['port'] ?? '80') ?>"
-                                min="1" max="65535">
-                        </div>
-                        <p class="help">The port number to monitor</p>
-                    </div>
-
-                    <!-- Check Interval -->
-                    <div class="field">
-                        <label class="label">Check Interval</label>
-                        <div class="control">
-                            <div class="select is-fullwidth">
-                                <select name="interval_seconds">
-                                    <option value="60" <?= ($monitor['interval_seconds'] ?? 300) == 60 ? 'selected' : '' ?>>Every minute</option>
-                                    <option value="300" <?= ($monitor['interval_seconds'] ?? 300) == 300 ? 'selected' : '' ?>>Every 5 minutes</option>
-                                </select>
-                            </div>
-                        </div>
-                        <p class="help">How often to check the monitor</p>
-                    </div>
-
-                    <!-- Webhook URL -->
-                    <div class="field">
-                        <label class="label">Webhook URL (Optional)</label>
-                        <div class="control">
-                            <input class="input" type="url" name="webhook_url"
-                                value="<?= htmlspecialchars($monitor['webhook_url'] ?? '') ?>"
-                                placeholder="https://api.example.com/webhook">
-                        </div>
-                        <p class="help">URL to receive notifications when the monitor status changes</p>
-                    </div>
-
-                    <!-- Validation Options (for HTTP monitors) -->
-                    <div id="httpOptions" style="display: none;">
-                        <div class="field">
-                            <label class="label">Expected Status Code (Optional)</label>
-                            <div class="control">
-                                <input class="input" type="number" name="expected_status"
-                                    value="<?= htmlspecialchars($monitor['expected_status'] ?? '') ?>"
-                                    placeholder="200" min="100" max="599">
-                            </div>
-                            <p class="help">Leave empty to accept any 2xx status code</p>
-                        </div>
-
-                        <div class="field">
-                            <label class="label">Search String (Optional)</label>
-                            <div class="control">
-                                <input class="input" type="text" name="search_string"
-                                    value="<?= htmlspecialchars($monitor['search_string'] ?? '') ?>"
-                                    placeholder="Text that should appear in the response">
-                            </div>
-                            <p class="help">Monitor will fail if this text is not found in the response</p>
-                        </div>
-                    </div>
-
-                    <!-- Submit Buttons -->
-                    <div class="field is-grouped mt-5">
-                        <div class="control">
-                            <button type="submit" class="button is-primary">
-                                <?= $isNew ? 'Create Monitor' : 'Update Monitor' ?>
-                            </button>
-                        </div>
-                        <div class="control">
-                            <a href="/monitors" class="button is-light">Cancel</a>
-                        </div>
-                    </div>
-                </form>
-            </div>
-        </div>
+<div class="page-head" data-reveal>
+    <div>
+        <a href="/monitors" class="back-link"><?= icon('arrow-left', 'icon-sm') ?> All monitors</a>
+        <h1><?= $isNew ? 'New monitor' : e($monitor['name']) ?></h1>
+        <p><?= $isNew ? 'Tell us what to watch. The first check runs the moment you save.' : 'Changes take effect immediately. The monitor restarts with the new settings.' ?></p>
     </div>
 </div>
 
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    const monitorType = document.getElementById('monitorType');
-    const portField = document.getElementById('portField');
-    const httpOptions = document.getElementById('httpOptions');
-    const urlInput = document.getElementById('urlInput');
-    const urlHelp = document.getElementById('urlHelp');
+<form method="POST" action="<?= $action ?>" class="form-layout">
+    <?= \Core\CSRF::getFormField() ?>
 
-    function updateFields() {
-        const type = monitorType.value;
-        
-        // Show/hide port field
-        portField.style.display = type === 'tcp' ? 'block' : 'none';
-        
-        // Show/hide HTTP specific options
-        httpOptions.style.display = type === 'http' ? 'block' : 'none';
-        
-        // Update URL placeholder and help text
-        switch(type) {
-            case 'http':
-                urlInput.placeholder = 'https://example.com';
-                urlHelp.textContent = 'The full URL to monitor (including https:// for websites)';
-                break;
-            case 'tcp':
-                urlInput.placeholder = 'example.com';
-                urlHelp.textContent = 'The hostname or IP address to monitor';
-                break;
-            case 'ssl':
-                urlInput.placeholder = 'example.com';
-                urlHelp.textContent = 'The hostname to check SSL certificate for';
-                break;
-        }
+    <div>
+        <section class="card form-section" data-reveal style="--d:1">
+            <h2>What should we check?</h2>
+            <p class="muted">Pick a check type and give it a name you’ll recognise in alerts.</p>
+
+            <div class="form-grid">
+                <div class="seg" role="radiogroup" aria-label="Monitor type">
+                    <?php foreach ($types as $key => $t): ?>
+                        <input type="radio" name="type" id="type-<?= $key ?>" value="<?= $key ?>" <?= $type === $key ? 'checked' : '' ?>>
+                        <label for="type-<?= $key ?>">
+                            <?= icon($t['icon'], 'icon-lg') ?>
+                            <strong><?= $t['label'] ?></strong>
+                            <small><?= $t['hint'] ?></small>
+                        </label>
+                    <?php endforeach; ?>
+                </div>
+
+                <div class="field">
+                    <label class="label" for="name">Name</label>
+                    <input class="input" type="text" id="name" name="name" value="<?= e($monitor['name'] ?? '') ?>" placeholder="Marketing site" required maxlength="255">
+                </div>
+
+                <div class="field">
+                    <label class="label" for="urlInput" id="urlLabel">URL</label>
+                    <input class="input mono" type="text" id="urlInput" name="url" value="<?= e($monitor['url'] ?? '') ?>" placeholder="https://example.com" required maxlength="255">
+                    <p class="help" id="urlHelp">The full address, including https://</p>
+                </div>
+
+                <div class="collapse" id="portField">
+                    <div>
+                        <div class="field">
+                            <label class="label" for="port">Port</label>
+                            <input class="input mono" type="number" id="port" name="port" value="<?= e($monitor['port'] ?? '443') ?>" min="1" max="65535">
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="card form-section" data-reveal style="--d:2">
+            <h2>How often?</h2>
+            <p class="muted">Failures must last 2 minutes before they count as an incident, so short blips never page you.</p>
+            <div class="seg seg--compact" role="radiogroup" aria-label="Check interval">
+                <?php foreach ($intervals as $seconds => $label): ?>
+                    <input type="radio" name="interval_seconds" id="int-<?= $seconds ?>" value="<?= $seconds ?>" <?= $interval === $seconds ? 'checked' : '' ?>>
+                    <label for="int-<?= $seconds ?>"><strong><?= $label ?></strong></label>
+                <?php endforeach; ?>
+            </div>
+        </section>
+
+        <section class="card form-section" data-reveal style="--d:3">
+            <h2>Alerts & rules</h2>
+            <p class="muted">Optional. Fine-tune what counts as “up” and where alerts go.</p>
+            <div class="form-grid">
+                <div class="field">
+                    <label class="label" for="webhook">Webhook URL <span class="opt">(optional)</span></label>
+                    <div class="input-icon">
+                        <?= icon('webhook') ?>
+                        <input class="input mono" type="url" id="webhook" name="webhook_url" value="<?= e($monitor['webhook_url'] ?? '') ?>" placeholder="https://chat.example.com/hooks/…">
+                    </div>
+                    <p class="help">Mattermost or Slack-compatible. We post when it goes down and when it recovers.</p>
+                </div>
+
+                <div class="collapse" id="httpOptions">
+                    <div>
+                        <div class="field">
+                            <label class="label" for="expected">Expected status code <span class="opt">(optional)</span></label>
+                            <input class="input mono" type="number" id="expected" name="expected_status_code" value="<?= e($monitor['expected_status_code'] ?? '') ?>" placeholder="Any 2xx or 3xx" min="100" max="599">
+                            <p class="help">Leave empty to treat any 2xx or 3xx response as up.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <div class="form-actions">
+            <a href="/monitors" class="btn btn--ghost">Cancel</a>
+            <button type="submit" class="btn btn--primary"><?= icon('check') ?> <?= $isNew ? 'Create monitor' : 'Save changes' ?></button>
+        </div>
+    </div>
+
+    <aside class="card side-card" data-reveal style="--d:2">
+        <span class="eyebrow">Live preview</span>
+        <div style="display:flex;align-items:center;gap:12px">
+            <span class="m-status-icon" style="display:grid;place-items:center;width:42px;height:42px;border-radius:13px;background:var(--up-soft)"><span class="dot dot--lg"></span></span>
+            <div style="min-width:0">
+                <strong id="pvName" style="display:block;font-family:var(--font-display);font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><?= e($monitor['name'] ?? 'Untitled monitor') ?></strong>
+                <span class="muted" id="pvMeta" style="font-size:12.5px"></span>
+            </div>
+        </div>
+        <div class="preview-url" id="pvUrl"><?= e($monitor['url'] ?? 'https://example.com') ?></div>
+        <?php if (!$isNew && isset($monitor['created_at'])): ?>
+            <p class="muted" style="font-size:12.5px">Monitoring since <?= \Core\Time::format($monitor['created_at'], 'F j, Y') ?></p>
+        <?php endif; ?>
+    </aside>
+</form>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var form = document.querySelector('.form-layout');
+    var url = document.getElementById('urlInput');
+    var urlLabel = document.getElementById('urlLabel');
+    var urlHelp = document.getElementById('urlHelp');
+    var port = document.getElementById('portField');
+    var http = document.getElementById('httpOptions');
+    var name = document.getElementById('name');
+    var pvName = document.getElementById('pvName');
+    var pvMeta = document.getElementById('pvMeta');
+    var pvUrl = document.getElementById('pvUrl');
+    var copy = {
+        http: ['URL', 'https://example.com', 'The full address, including https://', 'Website check'],
+        tcp: ['Hostname', 'example.com', 'Hostname or IP address to connect to', 'TCP port check'],
+        ssl: ['Hostname', 'example.com', 'We connect on port 443 and verify the certificate', 'SSL certificate check']
+    };
+
+    function current(nameAttr) {
+        var el = form.querySelector('input[name="' + nameAttr + '"]:checked');
+        return el ? el.value : null;
     }
 
-    // Update fields on type change
-    monitorType.addEventListener('change', updateFields);
-    
-    // Initial update
-    updateFields();
+    function update() {
+        var type = current('type') || 'http';
+        var c = copy[type];
+        urlLabel.textContent = c[0];
+        url.placeholder = c[1];
+        urlHelp.textContent = c[2];
+        port.classList.toggle('is-closed', type !== 'tcp');
+        http.classList.toggle('is-closed', type !== 'http');
+        document.getElementById('port').required = type === 'tcp';
+        var every = form.querySelector('input[name="interval_seconds"]:checked');
+        var everyLabel = every ? every.nextElementSibling.textContent.trim() : '';
+        pvName.textContent = name.value || 'Untitled monitor';
+        pvMeta.textContent = c[3] + (everyLabel ? ' · every ' + everyLabel : '');
+        var portVal = document.getElementById('port').value;
+        pvUrl.textContent = (url.value || c[1]) + (type === 'tcp' && portVal ? ':' + portVal : '');
+    }
+
+    form.addEventListener('input', update);
+    form.addEventListener('change', update);
+    update();
 });
 </script>

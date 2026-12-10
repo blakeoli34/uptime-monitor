@@ -18,6 +18,10 @@ class BaseController {
         $data['auth'] = $this->auth;
         $data['config'] = $this->config;
         $data['currentUser'] = $this->auth->getCurrentUser();
+        $data['currentPath'] = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+        if ($data['currentUser'] && !isset($data['navSummary'])) {
+            $data['navSummary'] = $this->navSummary((int)$data['currentUser']['id']);
+        }
         
         // Extract data to make variables available in view
         extract($data);
@@ -30,6 +34,19 @@ class BaseController {
         
         // Include footer
         require __DIR__ . '/../Views/layout/footer.php';
+    }
+
+    /** Small summary for the sidebar health card. */
+    protected function navSummary(int $userId): array {
+        $row = \Core\Database::getInstance()->query(
+            "SELECT COUNT(*) AS total,
+                    SUM(CASE WHEN ms.current_status = 0 THEN 1 ELSE 0 END) AS down
+             FROM monitors m
+             LEFT JOIN monitor_status ms ON ms.monitor_id = m.id
+             WHERE m.user_id = ? AND m.active = 1",
+            [$userId]
+        )->fetch();
+        return ['total' => (int)($row['total'] ?? 0), 'down' => (int)($row['down'] ?? 0)];
     }
 
     protected function json($data, $status = 200) {

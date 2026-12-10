@@ -1,300 +1,180 @@
 <?php
 use Core\Time;
 
-$statusColor = function ($uptime) {
-    if ($uptime >= 99) return '#48c774';
-    if ($uptime >= 90) return '#ffdd57';
-    return '#f14668';
-};
+$total = count($monitors);
+$downList = array_values(array_filter($monitors, fn($m) => !$m['current_status']));
+$downCount = count($downList);
+$tone = $allUp ? '' : ($partialOutage ? 'is-warn' : 'is-down');
+$overall = $total ? array_sum(array_column($monitors, 'total_uptime')) / $total : 100;
+$openIncidents = count(array_filter($incidents, fn($i) => empty($i['ended_at'])));
+
+if ($allUp) {
+    $headline = 'All systems operational';
+    $lead = 'Every service is up and responding normally.';
+} elseif ($partialOutage) {
+    $headline = $downCount === 1 ? 'Partial outage' : 'Some systems are down';
+    $lead = 'We’re aware of an issue affecting ' . implode(', ', array_map(fn($m) => $m['name'], array_slice($downList, 0, 3)))
+        . ($downCount > 3 ? ' and ' . ($downCount - 3) . ' more' : '') . '.';
+} else {
+    $headline = 'Major outage';
+    $lead = 'All monitored services are currently unavailable. We’re on it.';
+}
+$appName = \Core\Config::get('app.name') ?: 'Uptime';
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= e($pageTitle) ?></title>
-    
-    <!-- Favicon -->
-    <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon.png">
-    <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32.png">
-    <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16.png">
-    <link rel="manifest" href="/images/site.webmanifest">
-    <link rel="shortcut icon" href="/images/favicon.ico">
-    
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@0.9.4/css/bulma.min.css">
-    <style>
-        body {
-            background-color: #f5f5f5;
-        }
-        .status-indicator {
-            width: 12px;
-            height: 12px;
-            border-radius: 50%;
-            display: inline-block;
-            margin-right: 15px;
-            aspect-ratio: 1 / 1;
-        }
-        .status-indicator.large {
-            width: 24px;
-            height: 24px;
-            margin-right: 24px;
-        }
-        .pulse-green {
-            background-color: #48c774;
-            box-shadow: 0 0 0 0 rgba(72, 199, 116, 1);
-            animation: pulse-green 2s infinite;
-        }
-        .pulse-yellow {
-            background-color: #ffdd57;
-            box-shadow: 0 0 0 0 rgba(255, 221, 87, 1);
-            animation: pulse-yellow 2s infinite;
-        }
-        .pulse-red {
-            background-color: #f14668;
-            box-shadow: 0 0 0 0 rgba(241, 70, 104, 1);
-            animation: pulse-red 2s infinite;
-        }
-        @keyframes pulse-green {
-            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(72, 199, 116, 0.7); }
-            70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(72, 199, 116, 0); }
-            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(72, 199, 116, 0); }
-        }
-        @keyframes pulse-yellow {
-            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(255, 221, 87, 0.7); }
-            70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(255, 221, 87, 0); }
-            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(255, 221, 87, 0); }
-        }
-        @keyframes pulse-red {
-            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(241, 70, 104, 0.7); }
-            70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(241, 70, 104, 0); }
-            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(241, 70, 104, 0); }
-        }
-        .monitor-card {
-            background: white;
-            border-bottom: 1px solid #ddd;
-            padding: 1.25rem 0;
-        }
-        .monitor-card:first-child {
-            padding-top: 0;
-        }
-        .monitor-card:last-child {
-            padding-bottom: 0;
-            border-bottom: none;
-        }
-        .timeline-container {
-            display: flex;
-            gap: 2px;
-            margin-top: 12px;
-            padding: 8px;
-            background: #fafafa;
-            border-radius: 4px;
-            width: 100%;
-        }
-        .timeline-bar {
-            flex: 1;
-            height: 24px;
-            border-radius: 2px;
-        }
-        .system-status {
-            font-size: 1.6rem;
-            font-weight: 700;
-        }
-        .update-countdown {
-            color: #666;
-            font-size: 0.9rem;
-        }
-        .up {
-            color: #48c774;
-        }
-        .partial {
-            color: #ffdd57;
-        }
-        .down {
-            color: #f14668;
-        }
-        .incident-container {
-            border-bottom: 1px solid #eee;
-        }
-        .incident-container:last-child {
-            border-bottom: none;
-            margin-bottom: 0 !important;
-            padding-bottom: 0 !important;
-        }
-    </style>
-    <style>
-        @media (prefers-color-scheme: dark) {
-            body {
-                background-color: #1a1a1a;
-                color: #e4e4e4;
-            }
-            strong {
-                color: #fff;
-            }
-            .box {
-                background-color: #262626;
-                color: #e4e4e4;
-            }
-            .monitor-card {
-                border-bottom-color: #404040;
-            }
-            .has-text-grey {
-                color: #b0b0b0 !important;
-            }
-            .timeline-container {
-                background: #333;
-            }
-            .system-status {
-                color: #e4e4e4;
-            }
-            .update-countdown {
-                color: #b0b0b0;
-            }
-            .up {
-                color: #50d886;
-            }
-            .partial {
-                color: #ffe066;
-            }
-            .down {
-                color: #f47983;
-            }
-            .pulse-green {
-                background-color: #50d886;
-            }
-            .pulse-yellow {
-                background-color: #ffe066;
-            }
-            .pulse-red {
-                background-color: #f47983;
-            }
-            .title, .subtitle {
-                color: #e4e4e4 !important;
-            }
-            .monitor-card {
-                background-color: #262626;
-            }
-            .footer {
-                background-color: #262626;
-                color: #b0b0b0;
-            }
-        }
-    </style>
+<?php require __DIR__ . '/../layout/head.php'; ?>
+    <meta name="description" content="<?= e($page['description'] ?: $headline) ?>">
 </head>
 <body>
-<section class="section">
-        <div class="container">
-            <div class="is-flex is-align-items-center mb-5">
-                <img src="/images/uptime-logo.png" alt="Logo" style="height: 40px; margin-right: 15px;">
-                <h1 class="title is-2 mb-0"><?= e($page['name']) ?></h1>
-            </div>
-            <p class="is-size-4 mb-6"><?= e($page['description']) ?></p>
-
-            <!-- System Status Box -->
-            <div class="box mb-6">
-                <div class="columns is-vcentered">
-                    <div class="column">
-                        <div class="is-flex is-align-items-center">
-                            <div class="status-indicator large <?= $allUp ? 'pulse-green' : ($partialOutage ? 'pulse-yellow' : 'pulse-red') ?>"></div>
-                            <div>
-                                <div class="system-status"><?= $allUp ? 'All systems <span class="up">operational</span>' : ($partialOutage ? '<span class="partial">Some</span> systems down' : 'All systems <span class="down">down</span>') ?></div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="column is-narrow">
-                        <div class="update-countdown">Next update in <span id="countdown">60</span> seconds</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Monitors List -->
-            <div class="box">
-            <?php foreach ($monitors as $monitor): ?>
-                <div class="monitor-card">
-                    <div class="is-flex is-justify-content-space-between is-align-items-start">
-                        <div>
-                            <h3 class="is-size-4 is-size-6-mobile has-text-weight-medium mb-2"><?= e($monitor['name']) ?></h3>
-                            <div class="is-flex is-align-items-center">
-                                <div class="status-indicator <?= $monitor['current_status'] ? 'pulse-green' : 'pulse-red' ?>"></div>
-                                <p class="has-text-grey"><?= number_format($monitor['total_uptime'] ?? 100, 1) ?>%</p>
-                            </div>
-                        </div>
-                        <div class="has-text-right">
-                            <p class="has-text-weight-medium mb-1">
-                                <?= $monitor['current_status'] ? '<span class="up">Up</span>' : '<span class="down">Down</span>' ?>
-                            </p>
-                            <p class="has-text-grey is-size-7">
-                                for <?= Time::since($monitor['status_since']) ?>
-                            </p>
-                        </div>
-                    </div>
-                    <div class="timeline-container">
-                    <?php foreach ($monitor['daily_status'] as $day):
-                        $label = date('n/j/Y', strtotime($day['date']));
-                        if ($day['state'] === 'before') {
-                            $color = '#ddd';
-                            $label .= ': Monitor not created yet';
-                        } elseif ($day['state'] === 'nodata') {
-                            $color = '#ddd';
-                            $label .= ': No data';
-                        } else {
-                            $color = $statusColor($day['uptime']);
-                            $label .= ': ' . number_format($day['uptime'], 1) . '% uptime';
-                        }
-                    ?>
-                        <div class="timeline-bar" style="background-color: <?= $color ?>" title="<?= e($label) ?>"></div>
-                    <?php endforeach; ?>
-                    </div>
-                </div>
-            <?php endforeach; ?>
-            </div>
+<div class="sp">
+    <header class="sp-top">
+        <a class="brand" href="/status/<?= e($page['slug']) ?>">
+            <img src="/images/uptime-logo.png" alt="">
+            <strong><?= e($page['name']) ?></strong>
+        </a>
+        <div class="refresh" data-refresh="60" title="This page updates automatically">
+            <svg viewBox="0 0 36 36" aria-hidden="true">
+                <circle class="track" cx="18" cy="18" r="14" fill="none" stroke-width="4"/>
+                <circle class="prog" cx="18" cy="18" r="14" fill="none" stroke-width="4"/>
+            </svg>
+            <span><span class="refresh-word">Live · </span><span data-refresh-label>60s</span></span>
         </div>
+    </header>
 
-        <!-- Incident History -->
-        <div class="container">
-            <div class="box mt-6">
-                <h2 class="title is-4 mb-4">Incident History</h2>
-                <?php if (empty($incidents)): ?>
-                    <p class="has-text-grey">No incidents in the last 30 days.</p>
-                <?php else: ?>
-                    <?php foreach ($incidents as $incident): ?>
-                        <div class="incident-container mb-4 pb-4">
-                            <div class="is-flex is-justify-content-space-between mb-2">
-                                <p class="has-text-weight-medium"><?= e($incident['monitor_name']) ?></p>
-                                <p class="has-text-grey is-size-7">
-                                    <?= Time::format($incident['started_at'], 'n/j/Y g:ia T') ?>
-                                </p>
-                            </div>
-                            <p class="has-text-grey is-size-7">
-                                Duration: <?= $incident['ended_at']
-                                    ? Time::duration($incident['duration_seconds'], false)
-                                    : 'Ongoing (' . Time::duration($incident['duration_seconds'], false) . ')' ?>
-                                <?php if (isset($incident['error_message']) && $incident['error_message']): ?>
-                                    <br>Error: <?= e($incident['error_message']) ?>
-                                <?php endif; ?>
-                            </p>
+    <div id="live">
+        <section class="sp-hero <?= $tone ?>" data-reveal>
+            <span class="blob blob-a"></span>
+            <span class="blob blob-b"></span>
+            <span class="grid-lines"></span>
+
+            <div class="sp-hero-inner">
+                <div class="orb" aria-hidden="true">
+                    <span class="wave"></span><span class="wave"></span><span class="wave"></span>
+                    <span class="core">
+                        <?php if ($allUp): ?>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                        <?php else: ?>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v6"/><path d="M12 17h.01"/></svg>
+                        <?php endif; ?>
+                    </span>
+                </div>
+                <div>
+                    <h1><?= e($headline) ?></h1>
+                    <p class="lead"><?= e($lead) ?></p>
+                </div>
+            </div>
+
+            <div class="sp-hero-stats">
+                <div>
+                    <strong><span data-count="<?= number_format($overall, 2, '.', '') ?>" data-decimals="2"><?= number_format($overall, 2) ?></span>%</strong>
+                    <span>Uptime · 90 days</span>
+                </div>
+                <div>
+                    <strong><span data-count="<?= $total - $downCount ?>"><?= $total - $downCount ?></span>/<?= $total ?></strong>
+                    <span>Services up</span>
+                </div>
+                <div>
+                    <strong data-count="<?= count($incidents) ?>"><?= count($incidents) ?></strong>
+                    <span>Incidents · 30 days</span>
+                </div>
+            </div>
+        </section>
+
+        <?php if (!empty($page['description'])): ?>
+            <p class="sp-desc" data-reveal style="--d:1"><?= e($page['description']) ?></p>
+        <?php endif; ?>
+
+        <section class="sp-section">
+            <div class="sp-section-head" data-reveal style="--d:1">
+                <h2>Services</h2>
+                <span>Updated <?= e((new \DateTimeImmutable('now', Time::tz()))->format('g:i:s a T')) ?></span>
+            </div>
+
+            <div class="card sp-monitors" data-reveal style="--d:2">
+                <?php foreach ($monitors as $monitor):
+                    $isUp = (bool)$monitor['current_status'];
+                    $uptime = (float)$monitor['total_uptime'];
+                ?>
+                <div class="sp-row">
+                    <div class="sp-row-head">
+                        <span class="dot dot--lg <?= $isUp ? '' : 'dot--down' ?>"></span>
+                        <div class="title">
+                            <h3><?= e($monitor['name']) ?></h3>
+                            <p class="since"><?= $isUp ? 'Operational' : 'Down' ?> · for <?= Time::since($monitor['status_since']) ?></p>
                         </div>
-                    <?php endforeach; ?>
+                        <div class="uptime">
+                            <strong class="pct--<?= uptime_tone($uptime) ?>"><?= number_format($uptime, 2) ?>%</strong>
+                            <span>uptime</span>
+                        </div>
+                    </div>
+                    <div class="bars bars--90" role="img" aria-label="<?= e($monitor['name']) ?>: <?= number_format($uptime, 2) ?>% uptime over 90 days">
+                        <?php foreach ($monitor['daily_status'] as $j => $day):
+                            $label = date('M j, Y', strtotime($day['date']));
+                            if ($day['state'] === 'before') { $cls = 'bar--before'; $sub = 'Not monitored yet'; }
+                            elseif ($day['state'] === 'nodata') { $cls = ''; $sub = 'No data'; }
+                            else {
+                                $cls = 'bar--' . uptime_tone($day['uptime']);
+                                $sub = number_format($day['uptime'], 2) . '% uptime';
+                            }
+                        ?><span class="bar <?= $cls ?>" style="--i: <?= $j ?>" data-tip="<?= e($label) ?>" data-tip-sub="<?= e($sub) ?>"></span><?php endforeach; ?>
+                    </div>
+                    <div class="bars-legend">
+                        <span><span class="full">90 days ago</span><span class="short">45 days ago</span></span>
+                        <span>Today</span>
+                    </div>
+                </div>
+                <?php endforeach; ?>
+            </div>
+        </section>
+
+        <section class="sp-section">
+            <div class="sp-section-head" data-reveal>
+                <h2>Incident history</h2>
+                <span><?= $openIncidents ? $openIncidents . ' ongoing · ' : '' ?>Last 30 days</span>
+            </div>
+            <div class="card" data-reveal style="--d:1">
+                <?php if (empty($incidents)): ?>
+                    <div class="sp-empty">
+                        <span class="tl-node"><?= icon('check') ?></span>
+                        <span>No incidents in the last 30 days.</span>
+                    </div>
+                <?php else: ?>
+                    <div class="timeline sp-incidents">
+                        <?php foreach ($incidents as $incident):
+                            $open = empty($incident['ended_at']); ?>
+                            <div class="tl-item">
+                                <span class="tl-node <?= $open ? 'is-open' : '' ?>"><?= icon($open ? 'alert' : 'check') ?></span>
+                                <div class="tl-body">
+                                    <div class="tl-top">
+                                        <strong><?= e($incident['monitor_name']) ?></strong>
+                                        <time datetime="<?= e(Time::iso($incident['started_at'])) ?>"><?= Time::format($incident['started_at'], 'M j, Y · g:ia T') ?></time>
+                                    </div>
+                                    <div class="tl-meta">
+                                        <?php if ($open): ?>
+                                            <span class="pill pill--down"><span class="dot dot--down"></span>Ongoing · <?= Time::duration($incident['duration_seconds'], false) ?></span>
+                                        <?php else: ?>
+                                            <span class="pill pill--up">Resolved · lasted <?= Time::duration($incident['duration_seconds'], false) ?></span>
+                                        <?php endif; ?>
+                                        <?php if (!empty($incident['error_message'])): ?>
+                                            <span class="mono"><?= e($incident['error_message']) ?></span>
+                                        <?php endif; ?>
+                                    </div>
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
                 <?php endif; ?>
             </div>
-        </div>
-    </section>
+        </section>
+    </div>
 
-    <script>
-        function updateCountdown() {
-            const countdownEl = document.getElementById('countdown');
-            let seconds = 60;
-            
-            setInterval(() => {
-                seconds--;
-                if (seconds <= 0) {
-                    location.reload();
-                    seconds = 60;
-                }
-                countdownEl.textContent = seconds;
-            }, 1000);
-        }
-
-        updateCountdown();
-    </script>
+    <footer class="sp-footer">
+        <img src="/images/uptime-logo.png" alt="">
+        <span>Powered by <?= e($appName) ?> · Built by <a href="https://jointlystudios.com/" target="_blank" rel="noopener">Jointly Studios</a></span>
+    </footer>
+</div>
+<script src="<?= asset('assets/app.js') ?>" defer></script>
 </body>
 </html>
