@@ -107,7 +107,8 @@ $intervalLabel = function ($s) {
                     <strong><?= $monitor['last_response_time'] !== null ? (int)$monitor['last_response_time'] . 'ms' : '—' ?></strong>
                 </div>
                 <div>
-                    <small>30 days</small>
+                    <?php $tracked = count(array_filter($monitor['history'], fn($d) => $d['state'] !== 'before')); ?>
+                    <small><?= $tracked < 30 ? $tracked . ($tracked === 1 ? ' day' : ' days') : '30 days' ?></small>
                     <strong class="pct--<?= uptime_tone($monitor['uptime_30d']) ?>"><?= $monitor['uptime_30d'] !== null ? number_format($monitor['uptime_30d'], 2) . '%' : '—' ?></strong>
                 </div>
                 <div>
@@ -117,14 +118,13 @@ $intervalLabel = function ($s) {
             </div>
 
             <div>
-                <div class="bars bars--sm" aria-label="Daily uptime, last 30 days">
-                    <?php foreach ($monitor['history'] as $j => $day):
-                        $dateLabel = date('M j', strtotime($day['date']));
-                        if ($day['state'] === 'before') { $cls = 'bar--before'; $sub = 'Not monitored yet'; }
-                        elseif ($day['state'] === 'nodata') { $cls = ''; $sub = 'No data'; }
-                        else { $cls = 'bar--' . uptime_tone($day['uptime']); $sub = number_format($day['uptime'], 2) . '% uptime'; }
-                    ?><span class="bar <?= $cls ?>" style="--i: <?= $j ?>" data-tip="<?= e($dateLabel) ?>" data-tip-sub="<?= e($sub) ?>"></span><?php endforeach; ?>
-                </div>
+                <?php
+                    $series = $monitor['history'];
+                    $barsClass = 'bars--sm';
+                    $barsLabel = 'Daily uptime, last 30 days';
+                    $mobileDays = null;
+                    require __DIR__ . '/../partials/uptime-bars.php';
+                ?>
             </div>
 
             <div class="m-foot">

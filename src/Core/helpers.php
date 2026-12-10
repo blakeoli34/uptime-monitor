@@ -43,6 +43,7 @@ if (!function_exists('icon')) {
             'menu' => '<path d="M3 6h18M3 12h18M3 18h18"/>',
             'sun' => '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
             'moon' => '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+            'contrast' => '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>',
             'link' => '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
             'webhook' => '<path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2M6 17l3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06M12 6l3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8"/>',
             'arrow-right' => '<path d="M5 12h14M12 5l7 7-7 7"/>',
@@ -63,3 +64,50 @@ if (!function_exists('uptime_tone')) {
         return 'down';
     }
 }
+
+/**
+ * CSS linear-gradient for a 24h ribbon: green with soft red patches where the
+ * monitor was down, and a neutral lead-in if it was created inside the window.
+ */
+function ribbon_gradient(array $timeline): string {
+    $feather = 1.2;   // % of the ribbon used to blend into and out of a patch
+    $minWidth = 0.7;  // keep even short outages visible (~10 minutes)
+
+    $patches = [];
+    foreach ($timeline['down'] as $d) {
+        $from = $d['from'];
+        $to = $d['to'];
+        if ($to - $from < $minWidth) {
+            $mid = ($from + $to) / 2;
+            $from = max(0, $mid - $minWidth / 2);
+            $to = min(100, $mid + $minWidth / 2);
+        }
+        $last = count($patches) - 1;
+        if ($last >= 0 && $from - $feather <= $patches[$last][1] + $feather) {
+            $patches[$last][1] = max($patches[$last][1], $to);
+        } else {
+            $patches[] = [$from, $to];
+        }
+    }
+
+    $f = fn(float $v) => rtrim(rtrim(number_format($v, 2, '.', ''), '0'), '.') . '%';
+    $before = (float)$timeline['before'];
+    $stops = [];
+    if ($before > 0) {
+        $stops[] = 'var(--none) 0%';
+        $stops[] = 'var(--none) ' . $f($before);
+        $stops[] = 'var(--up) ' . $f(min(100, $before + $feather));
+    } else {
+        $stops[] = 'var(--up) 0%';
+    }
+    foreach ($patches as [$from, $to]) {
+        $from = max($from, $before);
+        $stops[] = 'var(--up) ' . $f(max($before, $from - $feather));
+        $stops[] = 'var(--down) ' . $f($from);
+        $stops[] = 'var(--down) ' . $f($to);
+        if ($to < 100) $stops[] = 'var(--up) ' . $f(min(100, $to + $feather));
+    }
+    if (!$patches || end($patches)[1] < 100) $stops[] = 'var(--up) 100%';
+    return 'linear-gradient(90deg, ' . implode(', ', $stops) . ')';
+}
+

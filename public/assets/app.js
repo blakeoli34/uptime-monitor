@@ -191,24 +191,35 @@
         }
     });
 
-    /* ---------- Theme toggle ---------- */
-    function currentTheme() {
+    /* ---------- Theme: auto (follows system) -> light -> dark ---------- */
+    var themeLabels = {
+        auto: ['Theme: auto', 'Follows your system'],
+        light: ['Theme: light', 'Click for dark'],
+        dark: ['Theme: dark', 'Click for auto']
+    };
+    function themeMode() {
         var t = document.documentElement.getAttribute('data-theme');
-        if (t) return t;
-        return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        return t === 'light' || t === 'dark' ? t : 'auto';
     }
     function syncThemeIcons() {
-        var dark = currentTheme() === 'dark';
+        var mode = themeMode();
         $$('[data-theme-toggle]').forEach(function (b) {
-            b.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
-            b.classList.toggle('is-dark', dark);
+            b.setAttribute('data-mode', mode);
+            b.setAttribute('aria-label', themeLabels[mode][0]);
+            b.setAttribute('data-tip', themeLabels[mode][0]);
+            b.setAttribute('data-tip-sub', themeLabels[mode][1]);
         });
     }
     document.addEventListener('click', function (e) {
         if (!e.target.closest('[data-theme-toggle]')) return;
-        var next = currentTheme() === 'dark' ? 'light' : 'dark';
-        document.documentElement.setAttribute('data-theme', next);
-        store('uptime-theme', next);
+        var next = { auto: 'light', light: 'dark', dark: 'auto' }[themeMode()];
+        if (next === 'auto') {
+            document.documentElement.removeAttribute('data-theme');
+            store('uptime-theme', 'auto');
+        } else {
+            document.documentElement.setAttribute('data-theme', next);
+            store('uptime-theme', next);
+        }
         syncThemeIcons();
     });
     syncThemeIcons();
@@ -281,7 +292,7 @@
         var busy = false;
 
         var render = function () {
-            label.textContent = remaining + 's';
+            label.textContent = (remaining < 10 ? '0' : '') + remaining + 's';
             prog.style.strokeDashoffset = circ * (1 - remaining / period);
         };
 

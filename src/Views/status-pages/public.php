@@ -96,6 +96,7 @@ $appName = \Core\Config::get('app.name') ?: 'Uptime';
                 <?php foreach ($monitors as $monitor):
                     $isUp = (bool)$monitor['current_status'];
                     $uptime = (float)$monitor['total_uptime'];
+                    $tracked = count(array_filter($monitor['daily_status'], fn($d) => $d['state'] !== 'before'));
                 ?>
                 <div class="sp-row">
                     <div class="sp-row-head">
@@ -106,20 +107,16 @@ $appName = \Core\Config::get('app.name') ?: 'Uptime';
                         </div>
                         <div class="uptime">
                             <strong class="pct--<?= uptime_tone($uptime) ?>"><?= number_format($uptime, 2) ?>%</strong>
-                            <span>uptime</span>
+                            <span><?= $tracked < 90 ? 'uptime · ' . $tracked . ($tracked === 1 ? ' day' : ' days') : 'uptime' ?></span>
                         </div>
                     </div>
-                    <div class="bars bars--90" role="img" aria-label="<?= e($monitor['name']) ?>: <?= number_format($uptime, 2) ?>% uptime over 90 days">
-                        <?php foreach ($monitor['daily_status'] as $j => $day):
-                            $label = date('M j, Y', strtotime($day['date']));
-                            if ($day['state'] === 'before') { $cls = 'bar--before'; $sub = 'Not monitored yet'; }
-                            elseif ($day['state'] === 'nodata') { $cls = ''; $sub = 'No data'; }
-                            else {
-                                $cls = 'bar--' . uptime_tone($day['uptime']);
-                                $sub = number_format($day['uptime'], 2) . '% uptime';
-                            }
-                        ?><span class="bar <?= $cls ?>" style="--i: <?= $j ?>" data-tip="<?= e($label) ?>" data-tip-sub="<?= e($sub) ?>"></span><?php endforeach; ?>
-                    </div>
+                    <?php
+                        $series = $monitor['daily_status'];
+                        $barsClass = 'bars--90';
+                        $barsLabel = $monitor['name'] . ': ' . number_format($uptime, 2) . '% uptime over ' . ($tracked < 90 ? $tracked . ' days' : '90 days');
+                        $mobileDays = 45;
+                        require __DIR__ . '/../partials/uptime-bars.php';
+                    ?>
                     <div class="bars-legend">
                         <span><span class="full">90 days ago</span><span class="short">45 days ago</span></span>
                         <span>Today</span>

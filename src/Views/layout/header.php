@@ -15,7 +15,7 @@ unset($_SESSION['flash']);
 <head>
 <?php require __DIR__ . '/head.php'; ?>
     <script>
-        try { var t = localStorage.getItem('uptime-theme'); if (t) document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+        try { var t = localStorage.getItem('uptime-theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) {}
     </script>
 </head>
 <body>
@@ -74,8 +74,8 @@ unset($_SESSION['flash']);
         <div class="sidebar-user">
             <span class="avatar"><?= e(substr($currentUser['username'] ?? '?', 0, 1)) ?></span>
             <span class="who"><?= e($currentUser['username'] ?? '') ?></span>
-            <button class="btn btn--ghost btn--icon" data-theme-toggle aria-label="Toggle theme" data-tip="Theme">
-                <?= icon('moon') ?>
+            <button class="btn btn--ghost btn--icon" data-theme-toggle data-mode="auto" aria-label="Theme: auto" data-tip="Theme: auto" data-tip-sub="Follows your system">
+                <?= icon('contrast', 'icon icon-auto') ?><?= icon('sun', 'icon icon-light') ?><?= icon('moon', 'icon icon-dark') ?>
             </button>
             <form action="/logout" method="POST">
                 <?= \Core\CSRF::getFormField() ?>

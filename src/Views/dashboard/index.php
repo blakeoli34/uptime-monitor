@@ -86,10 +86,25 @@ $firstName = $currentUser['username'] ?? '';
                             <span class="name"><span class="dot dot--<?= $tone ?>" style="width:8px;height:8px"></span><span><?= e($row['name']) ?></span></span>
                             <span class="pct pct--<?= $tone ?>"><?= number_format($pct, 2) ?>%</span>
                         </div>
-                        <div class="meter meter--<?= $tone ?>"><span style="--w: <?= max(2, $pct) ?>%; --i: <?= $i ?>"></span></div>
+                        <?php
+                            $down = $row['timeline']['down'];
+                            $downSeconds = array_sum(array_column($down, 'seconds'));
+                            $isLive = (bool)array_filter($down, fn($d) => $d['open']);
+                            if ($down) {
+                                $tip = count($down) . ' incident' . (count($down) === 1 ? '' : 's') . ' · ' . \Core\Time::duration($downSeconds, false) . ' down';
+                                $tipSub = implode(', ', array_slice(array_column($down, 'label'), 0, 3)) . (count($down) > 3 ? ', …' : '');
+                            } else {
+                                $tip = 'No outages in the last 24 hours';
+                                $tipSub = $row['timeline']['before'] > 0 ? 'Monitoring started ' . \Core\Time::format($row['created_at'], 'M j, g:ia') : '';
+                            }
+                        ?>
+                        <div class="ribbon <?= $isLive ? 'is-live' : '' ?>"
+                             style="--g: <?= e(ribbon_gradient($row['timeline'])) ?>; --i: <?= $i ?>"
+                             data-tip="<?= e($tip) ?>" <?= $tipSub ? 'data-tip-sub="' . e($tipSub) . '"' : '' ?>></div>
                     </div>
                 <?php endforeach; ?>
             </div>
+            <div class="bars-legend"><span>24 hours ago</span><span>Now</span></div>
         <?php endif; ?>
     </section>
 

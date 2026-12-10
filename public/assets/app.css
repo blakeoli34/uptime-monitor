@@ -381,12 +381,56 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; letter-spacing: 
 .bar--warn { background: var(--warn); }
 .bar--down { background: var(--down); }
 .bar--before { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+
+/* Days before a monitor existed: one quiet segment instead of empty bars.
+   flex-basis accounts for the gaps the missing bars would have had. */
+.bars-since {
+    position: relative;
+    flex: var(--n) 1 0;
+    margin-right: 4px;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    container-type: inline-size;
+    cursor: default;
+    animation: since-in 0.6s var(--ease-out) both;
+}
+.bars-since .since-short, .bars-since .since-tiny { display: none; }
+@container (max-width: 175px) {
+    .bars-since .since-long { display: none; }
+    .bars-since .since-short { display: block; }
+}
+@container (max-width: 100px) {
+    .bars-since .since-short { display: none; }
+    .bars-since .since-tiny { display: block; }
+}
+@container (max-width: 56px) {
+    .bars-since .since-tiny { display: none; }
+}
+.bars-since::after {
+    content: "";
+    flex: 1 1 auto;
+    min-width: 8px;
+    border-top: 1.5px dashed var(--line);
+}
+.bars-since > span {
+    flex: 0 1 auto;
+    padding-right: 10px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.bars--sm .bars-since > span { font-size: 11.5px; }
+@keyframes since-in { from { opacity: 0; } to { opacity: 1; } }
 .bar:hover { transform: scaleY(1.12); filter: brightness(1.12); }
 
 .bars--sm { height: 22px; gap: 2px; }
 .bars--sm .bar { border-radius: 2px; }
 
-.no-anim .bar, .no-anim [data-reveal] { animation: none !important; transition: none !important; opacity: 1 !important; transform: none !important; }
+.no-anim .bar, .no-anim .bars-since, .no-anim [data-reveal] { animation: none !important; transition: none !important; opacity: 1 !important; transform: none !important; }
 
 .bars-legend .short { display: none; }
 .bars-legend {
@@ -438,6 +482,40 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; letter-spacing: 
 }
 .meter--warn > span { background: var(--warn); }
 .meter--down > span { background: var(--down); }
+
+/* ---------- 24h ribbon ---------- */
+
+.ribbon {
+    position: relative;
+    height: 10px;
+    border-radius: 99px;
+    background: var(--g, var(--up));
+    cursor: default;
+    animation: ribbon-in 1.1s var(--ease-out) both;
+    animation-delay: calc(var(--i, 0) * 50ms + 200ms);
+    transition: transform 0.2s var(--ease-out);
+}
+.ribbon:hover { transform: scaleY(1.35); }
+.ribbon.is-live::after {
+    content: "";
+    position: absolute;
+    right: -2px;
+    top: 50%;
+    width: 10px;
+    height: 10px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: var(--down);
+    animation: live-ping 1.6s ease-out infinite;
+}
+@keyframes live-ping {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--down) 55%, transparent); }
+    100% { box-shadow: 0 0 0 9px transparent; }
+}
+@keyframes ribbon-in {
+    from { clip-path: inset(0 100% 0 0 round 99px); }
+    to { clip-path: inset(0 0 0 0 round 99px); }
+}
 
 /* ---------- Ring (donut) ---------- */
 
@@ -754,12 +832,18 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; letter-spacing: 
     display: grid;
     grid-template-columns: 264px minmax(0, 1fr);
     min-height: 100vh;
+    min-height: 100dvh;
 }
 
 .sidebar {
     position: sticky;
     top: 0;
+    /* dvh = the visible screen, so Safari's toolbars on iPad don't hide the bottom */
     height: 100vh;
+    height: 100dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
     display: flex;
     flex-direction: column;
     gap: 28px;
@@ -770,8 +854,16 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; letter-spacing: 
 }
 
 .brand { display: flex; align-items: center; gap: 12px; padding: 4px 8px; }
-.brand img { width: 36px; height: 36px; transition: transform 0.8s var(--ease-spring); }
-.brand:hover img { transform: rotate(-200deg); }
+.sidebar > * { flex-shrink: 0; }
+.sidebar::-webkit-scrollbar { display: none; }
+
+/* Theme button shows the icon for the current mode: auto, light or dark */
+[data-theme-toggle] .icon { display: none; }
+[data-theme-toggle][data-mode="auto"] .icon-auto,
+[data-theme-toggle][data-mode="light"] .icon-light,
+[data-theme-toggle][data-mode="dark"] .icon-dark { display: block; animation: theme-pop 0.35s var(--ease-spring); }
+@keyframes theme-pop { from { transform: rotate(-60deg) scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
+.brand img { width: 36px; height: 36px; }
 .brand strong { font-family: var(--font-display); font-size: 21px; letter-spacing: -0.03em; }
 
 .nav { display: grid; gap: 4px; }
@@ -885,8 +977,10 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; letter-spacing: 
     .sidebar {
         position: fixed;
         inset: 0 auto 0 0;
+        height: auto;
         z-index: 80;
         width: 280px;
+        padding-bottom: calc(24px + env(safe-area-inset-bottom));
         transform: translateX(-105%);
         transition: transform 0.45s var(--ease-out);
         background: var(--surface);
@@ -1272,7 +1366,7 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; letter-spacing: 
     margin-bottom: 22px;
 }
 .sp-top .brand img { width: 34px; height: 34px; }
-.sp-top .brand strong { font-size: 18px; }
+.sp-top .brand strong { font-family: var(--font-body); font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
 
 .refresh {
     display: inline-flex;
@@ -1284,7 +1378,9 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; letter-spacing: 
     border-radius: 999px;
     border: 1px solid var(--line);
     background: var(--surface);
-    font-size: 12.5px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
     color: var(--muted);
     box-shadow: var(--shadow-sm);
 }
@@ -1426,7 +1522,8 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; letter-spacing: 
     .sp-row { padding: 18px 16px; }
     .sp-incidents { padding: 4px 16px; }
     /* 90 slivers are too thin on a phone: show the last 45 days. */
-    .bars--90 .bar:nth-child(-n+45) { display: none; }
+    .bars--90 .is-old { display: none; }
+    .bars--90 .bars-since { flex-grow: var(--n-m); }
     .bars-legend .full { display: none; }
     .bars-legend .short { display: inline; }
 }

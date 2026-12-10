@@ -101,7 +101,7 @@ class DashboardController extends BaseController {
         $yesterday = (new \DateTimeImmutable($today))->modify('-1 day')->format('Y-m-d');
 
         $rows = $this->db->query(
-            "SELECT m.name, ms.todays_checks, ms.daily_uptime_percentage, ms.stats_date,
+            "SELECT m.id, m.name, m.created_at, ms.current_status, ms.todays_checks, ms.daily_uptime_percentage, ms.stats_date,
                     du.uptime_percentage AS yesterday_uptime
              FROM monitors m
              JOIN monitor_status ms ON ms.monitor_id = m.id
@@ -127,6 +127,52 @@ class DashboardController extends BaseController {
         }
         unset($row);
 
+        $this->attachTimelines($rows, $userId);
         return $rows;
+    }
+
+    /**
+     * Downtime over the last 24 hours as positions (0-100, left = 24h ago) for the
+     * ribbon on the dashboard. Uses confirmed incidents, so sub-threshold blips that
+     * never became an outage don't show up as red.
+     */
+    private function attachTimelines(array &$rows, int $userId): void {
+        $now = time();
+        $windowStart = $now - 86400;
+        $pos = fn(int $ts) => max(0.0, min(100.0, ($ts - $windowStart) / 864));
+
+        $incidents = $this->db->query(
+            "SELECT i.monitor_id, i.started_at, i.ended_at
+             FROM monitor_incidents i
+             JOIN monitors m ON m.id = i.monitor_id
+             WHERE m.user_id = ? AND m.active = 1
+               AND (i.ended_at IS NULL OR i.ended_at > UTC_TIMESTAMP() - INTERVAL 24 HOUR)
+               AND i.started_at < UTC_TIMESTAMP()
+             ORDER BY i.started_at ASC",
+            [$userId]
+        )->fetchAll();
+
+        $byMonitor = [];
+        foreach ($incidents as $incident) {
+            $start = Time::fromDb($incident['started_at'])->getTimestamp();
+            $end = $incident['ended_at'] ? Time::fromDb($incident['ended_at'])->getTimestamp() : $now;
+            $byMonitor[$incident['monitor_id']][] = [
+                'from' => $pos($start),
+                'to' => $pos($end),
+                'seconds' => min($end, $now) - max($start, $windowStart),
+                'label' => Time::format($incident['started_at'], 'g:ia') . '–'
+                    . ($incident['ended_at'] ? Time::format($incident['ended_at'], 'g:ia') : 'now'),
+                'open' => $incident['ended_at'] === null,
+            ];
+        }
+
+        foreach ($rows as &$row) {
+            $created = Time::fromDb($row['created_at']);
+            $row['timeline'] = [
+                'before' => $created ? $pos($created->getTimestamp()) : 0.0,
+                'down' => $byMonitor[$row['id']] ?? [],
+            ];
+        }
+        unset($row);
     }
 }

@@ -425,7 +425,7 @@ class StatusPageController extends BaseController {
         $allUp = $upCount === count($monitors);
         $partialOutage = !$allUp && $upCount > 0;
 
-        $pageTitle = $page['name'] . ' status';
+        $pageTitle = stripos($page['name'], 'status') !== false ? $page['name'] : $page['name'] . ' status';
 
         require __DIR__ . '/../Views/status-pages/public.php';
     }
