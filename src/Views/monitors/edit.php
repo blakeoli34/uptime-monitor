@@ -14,7 +14,7 @@ use \Core\CSRF;
                         <label class="label">Name</label>
                         <div class="control">
                             <input class="input" type="text" name="name" 
-                                value="<?= html_entity_decode(htmlspecialchars($monitor['name'] ?? '')) ?>"
+                                value="<?= e($monitor['name'] ?? '') ?>"
                                 placeholder="My Website" required>
                         </div>
                         <p class="help">A friendly name to identify this monitor</p>

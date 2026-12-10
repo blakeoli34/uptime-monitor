@@ -3,12 +3,13 @@ const path = require('path');
 const config = require('./config');
 
 const logLevels = {
+    // winston treats lower numbers as more severe.
     levels: {
-        debug: 0,
-        info: 1,
+        critical: 0,
+        error: 1,
         warning: 2,
-        error: 3,
-        critical: 4
+        info: 3,
+        debug: 4
     },
     colors: {
         debug: 'gray',
@@ -22,6 +23,7 @@ const logLevels = {
 // Create the logger instance
 const logger = winston.createLogger({
     levels: logLevels.levels,
+    level: config.logging.level,
     format: winston.format.combine(
         winston.format.timestamp(),
         winston.format.json()

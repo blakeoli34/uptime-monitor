@@ -14,7 +14,7 @@ use \Core\CSRF;
                         <label class="label">Name</label>
                         <div class="control">
                             <input class="input" type="text" name="name" 
-                                value="<?= html_entity_decode(htmlspecialchars($page['name'] ?? '')) ?>"
+                                value="<?= e($page['name'] ?? '') ?>"
                                 placeholder="e.g., Company Services Status" required>
                         </div>
                         <p class="help">A name for your status page</p>
@@ -37,7 +37,7 @@ use \Core\CSRF;
                         <label class="label">Description (Optional)</label>
                         <div class="control">
                             <textarea class="textarea" name="description" rows="3"
-                                placeholder="Describe what this status page monitors"><?= html_entity_decode(htmlspecialchars($page['description'] ?? '')) ?></textarea>
+                                placeholder="Describe what this status page monitors"><?= e($page['description'] ?? '') ?></textarea>
                         </div>
                     </div>
 
@@ -65,7 +65,7 @@ use \Core\CSRF;
                                         <input type="checkbox" name="monitor_ids[]" 
                                             value="<?= $monitor['id'] ?>"
                                             <?= in_array($monitor['id'], $selectedMonitors ?? []) ? 'checked' : '' ?>>
-                                        <?= html_entity_decode(htmlspecialchars($monitor['name'])) ?>
+                                        <?= e($monitor['name']) ?>
                                     </label>
                                 <?php endforeach; ?>
                             <?php endif; ?>
@@ -81,7 +81,7 @@ use \Core\CSRF;
                                 value="<?= htmlspecialchars($page['custom_domain'] ?? '') ?>"
                                 placeholder="example.com">
                         </div>
-                        <p class="help">Point a CNAME record from status.yourdomain.com to <?= $config['app']['url'] ?></p>
+                        <p class="help">Point a CNAME record from status.yourdomain.com to <?= e($config['app']['url']) ?></p>
                     </div>
 
                     <!-- Preview Section -->
@@ -90,7 +90,7 @@ use \Core\CSRF;
                         <div class="control">
                             <div class="box has-background-light">
                                 <p class="is-family-monospace">
-                                    <?= $config['app']['url'] ?>/status/<span id="slugPreview">
+                                    <?= e($config['app']['url']) ?>/status/<span id="slugPreview">
                                         <?= htmlspecialchars($page['slug'] ?? 'your-page-slug') ?>
                                     </span>
                                 </p>

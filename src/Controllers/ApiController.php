@@ -24,9 +24,14 @@ class ApiController extends BaseController {
                     ms.last_error_message
                 FROM monitors m
                 LEFT JOIN monitor_status ms ON m.id = ms.monitor_id
+                WHERE m.active = 1
                 ORDER BY m.name ASC";
         
         $monitors = $this->db->query($sql)->fetchAll();
+        foreach ($monitors as &$monitor) {
+            $monitor['last_check_time'] = \Core\Time::iso($monitor['last_check_time']);
+        }
+        unset($monitor);
         
         $this->json(['monitors' => $monitors]);
     }
@@ -101,9 +106,10 @@ class ApiController extends BaseController {
     }
     
     private function validateApiKey() {
-        $apiKey = $_GET['api_key'] ?? $_SERVER['HTTP_X_API_KEY'] ?? null;
-        $validKey = \Core\Config::get('api.key');
-        
-        return $apiKey === $validKey;
+        $apiKey = $_SERVER['HTTP_X_API_KEY'] ?? $_GET['api_key'] ?? '';
+        $validKey = (string)\Core\Config::get('api.key');
+
+        // An unset key must never match an empty one.
+        return $validKey !== '' && is_string($apiKey) && hash_equals($validKey, $apiKey);
     }
 }

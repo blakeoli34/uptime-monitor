@@ -2,6 +2,7 @@
 namespace Controllers;
 
 use Core\Database;
+use Core\Time;
 
 class DashboardController extends BaseController {
     private $db;
@@ -26,7 +27,6 @@ class DashboardController extends BaseController {
             'stats' => $stats,
             'recentIncidents' => $recentIncidents,
             'uptimeOverview' => $uptimeOverview,
-            'formatUptime' => [$this, 'formatUptime']
         ]);
     }
 
@@ -39,7 +39,7 @@ class DashboardController extends BaseController {
             SUM(CASE WHEN ms.current_status = 0 OR ms.current_status IS NULL THEN 1 ELSE 0 END) as monitors_down
         FROM monitors m
         LEFT JOIN monitor_status ms ON m.id = ms.monitor_id
-        WHERE m.user_id = ?";
+        WHERE m.user_id = ? AND m.active = 1";
         
         $result = $this->db->query($sql, [$userId])->fetch();
         
@@ -52,113 +52,64 @@ class DashboardController extends BaseController {
     
     private function getRecentIncidents() {
         $userId = $this->auth->getCurrentUser()['id'];
-        $timezone = \Core\Config::get('timezone') ?: 'America/Detroit';
-        
-        $sql = "SELECT 
-            m.name,
-            0 as status,
-            mi.error_message,
-            mi.started_at,
-            mi.ended_at,
-            mi.duration_seconds  -- Make sure this is cast to integer if needed
-        FROM monitor_incidents mi
-        JOIN monitors m ON m.id = mi.monitor_id
-        WHERE m.user_id = ?
-        AND mi.started_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
-        ORDER BY mi.started_at DESC
-        LIMIT 20";
-        
-        $incidents = $this->db->query($sql, [$userId])->fetchAll();
-        
-        // Add debug logging
-        error_log("Raw incidents from database: " . json_encode($incidents));
-        
-        // Convert timestamps to the configured timezone
+
+        $incidents = $this->db->query(
+            "SELECT m.name, mi.error_message, mi.started_at, mi.ended_at, mi.duration_seconds
+             FROM monitor_incidents mi
+             JOIN monitors m ON m.id = mi.monitor_id
+             WHERE m.user_id = ?
+               AND mi.started_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY
+             ORDER BY mi.started_at DESC
+             LIMIT 20",
+            [$userId]
+        )->fetchAll();
+
         foreach ($incidents as &$incident) {
-            if ($incident['started_at']) {
-                $dateUtc = new \DateTime($incident['started_at'], new \DateTimeZone('UTC'));
-                $dateUtc->setTimezone(new \DateTimeZone($timezone));
-                $incident['started_at'] = $dateUtc->format('Y-m-d H:i:s');
-            }
-            
-            if ($incident['ended_at']) {
-                $dateUtc = new \DateTime($incident['ended_at'], new \DateTimeZone('UTC'));
-                $dateUtc->setTimezone(new \DateTimeZone($timezone));
-                $incident['ended_at'] = $dateUtc->format('Y-m-d H:i:s');
-            }
-            
-            // Ensure duration_seconds is numeric
-            if (isset($incident['duration_seconds'])) {
-                // Cast to integer to ensure it's treated as seconds
-                $incident['duration_seconds'] = (int)$incident['duration_seconds'];
-            }
+            $incident['duration_seconds'] = $incident['ended_at']
+                ? (int)$incident['duration_seconds']
+                : Time::secondsSince($incident['started_at']);
         }
-        
-        // Add debug logging after processing
-        error_log("Processed incidents: " . json_encode($incidents));
-        
+        unset($incident);
+
         return $incidents;
     }
-    
+
+    /**
+     * Approximate rolling 24h uptime: today's percentage weighted by how much of the
+     * local day has elapsed, plus yesterday's percentage for the remainder.
+     */
     private function getUptimeOverview() {
         $userId = $this->auth->getCurrentUser()['id'];
-        
-        // Modified query to ensure it returns fields with expected names
-        $sql = "SELECT 
-            m.name,
-            ms.todays_checks as total_checks,
-            ms.todays_successful_checks as successful_checks,
-            (
-                (ms.todays_successful_checks + COALESCE(du.total_checks * du.uptime_percentage / 100, 0)) /
-                NULLIF(ms.todays_checks + COALESCE(du.total_checks, 0), 0) * 100
-            ) as uptime_percentage
-        FROM monitors m
-        JOIN monitor_status ms ON m.id = ms.monitor_id
-        LEFT JOIN (
-            SELECT monitor_id, uptime_percentage, 100 as total_checks
-            FROM daily_uptime
-            WHERE date = CURRENT_DATE - INTERVAL 1 DAY
-        ) du ON du.monitor_id = m.id
-        WHERE m.user_id = ?";
-        
-        $results = $this->db->query($sql, [$userId])->fetchAll();
-        
-        // Ensure we have valid values for all results
-        foreach ($results as &$row) {
-            // Set uptime_percentage to 100 if NULL (no checks performed)
-            if ($row['uptime_percentage'] === null) {
-                $row['uptime_percentage'] = 100.0;
+        $today = Time::today();
+        $yesterday = (new \DateTimeImmutable($today))->modify('-1 day')->format('Y-m-d');
+
+        $rows = $this->db->query(
+            "SELECT m.name, ms.todays_checks, ms.daily_uptime_percentage, ms.stats_date,
+                    du.uptime_percentage AS yesterday_uptime
+             FROM monitors m
+             JOIN monitor_status ms ON ms.monitor_id = m.id
+             LEFT JOIN daily_uptime du ON du.monitor_id = m.id AND du.date = ?
+             WHERE m.user_id = ? AND m.active = 1
+             ORDER BY m.name ASC",
+            [$yesterday, $userId]
+        )->fetchAll();
+
+        $elapsed = Time::dayElapsedFraction();
+        foreach ($rows as &$row) {
+            $todayValid = $row['todays_checks'] > 0
+                && ($row['stats_date'] === null || $row['stats_date'] === $today);
+            $todayPct = $todayValid ? (float)$row['daily_uptime_percentage'] : null;
+            $yPct = $row['yesterday_uptime'] !== null ? (float)$row['yesterday_uptime'] : null;
+
+            if ($todayPct !== null && $yPct !== null) {
+                $pct = $todayPct * $elapsed + $yPct * (1 - $elapsed);
+            } else {
+                $pct = $todayPct ?? $yPct ?? 100.0;
             }
+            $row['uptime_percentage'] = round($pct, 2);
         }
-        
-        return $results;
-    }
-    
-    public function formatUptime($seconds) {
-        if ($seconds === null) return 'just now';
-        
-        $minutes = floor($seconds / 60);
-        $hours = floor($minutes / 60);
-        $days = floor($hours / 24);
-        
-        if ($seconds < 30) {
-            return 'just now';
-        }
-        
-        if ($days > 0) {
-            return $days . ' day' . ($days > 1 ? 's' : '') . ', ' . 
-                ($hours % 24) . ' hour' . (($hours % 24) > 1 ? 's' : '');
-        }
-        
-        if ($hours > 0) {
-            return $hours . ' hour' . ($hours > 1 ? 's' : '') . ', ' . 
-                ($minutes % 60) . ' minute' . (($minutes % 60) > 1 ? 's' : '');
-        }
-        
-        if ($minutes > 0) {
-            return $minutes . ' minute' . ($minutes > 1 ? 's' : '');
-        }
-        
-        return $seconds . ' second' . ($seconds > 1 ? 's' : '');
+        unset($row);
+
+        return $rows;
     }
 }

@@ -1,504 +1,405 @@
-const https = require('https');
-const http = require('http');
 const net = require('net');
-const mysql = require('mysql2/promise');
-const axios = require('axios');
 const tls = require('tls');
+const axios = require('axios');
 const config = require('./utils/config');
-const { logger, monitorCheck, monitorError } = require('./utils/logger');
+const { createPool } = require('./db');
+const { localDate } = require('./utils/time');
+const { rolloverRow } = require('./rollover');
+const { logger } = require('./utils/logger');
 
+/**
+ * State model (monitor_status.current_status is the *confirmed* state):
+ *  - A failed check opens a row in monitor_potential_outages. The monitor still shows
+ *    as up, so a blip never flips the status page or resets "up since".
+ *  - Once failures have lasted OUTAGE_THRESHOLD_SECONDS, the outage is confirmed:
+ *    current_status = 0, status_since = first failure, an open incident is created
+ *    and the DOWN webhook fires.
+ *  - The next successful check closes the incident, sets status_since to now and fires
+ *    the UP webhook. A short blip just clears the potential outage.
+ * Every check still counts toward the day's uptime percentage.
+ */
 class UptimeMonitor {
     constructor() {
-        this.monitors = new Map();
         this.db = null;
+        this.monitors = new Map();   // id -> monitor row
+        this.timers = new Map();     // id -> timeout handle
+        this.inFlight = new Set();   // ids with a check currently running
+        this.stopped = false;
     }
 
     async initialize() {
-        // Initialize database connection
-        this.db = await mysql.createConnection({
-            host: config.db.host,
-            user: config.db.user,
-            password: config.db.password,
-            database: config.db.name
-        });
-
-        // Create tables if they don't exist
-        await this.initializeTables();
-        
+        this.db = createPool();
+        await this.db.query('SELECT 1');
         logger.info('UptimeMonitor initialized successfully');
     }
 
-    async initializeTables() {
-        const queries = [
-            `CREATE TABLE IF NOT EXISTS monitors (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                user_id INT NOT NULL,
-                name VARCHAR(255) NOT NULL,
-                url VARCHAR(255) NOT NULL,
-                type ENUM('http', 'tcp', 'ssl') NOT NULL,
-                interval_seconds INT NOT NULL,
-                port INT,
-                webhook_url VARCHAR(255),
-                active BOOLEAN DEFAULT 1,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )`,
-            `CREATE TABLE IF NOT EXISTS monitor_logs (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                monitor_id INT NOT NULL,
-                status BOOLEAN NOT NULL,
-                response_time INT,
-                error_message TEXT,
-                checked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (monitor_id) REFERENCES monitors(id) ON DELETE CASCADE
-            )`
-        ];
-    
-        for (const query of queries) {
-            await this.db.execute(query);
+    async close() {
+        this.stopped = true;
+        for (const id of [...this.timers.keys()]) {
+            this.stopMonitor(id);
+        }
+        if (this.db) {
+            await this.db.end();
         }
     }
 
-    async startMonitor(monitorId) {
-        const [rows] = await this.db.execute(
-            'SELECT * FROM monitors WHERE id = ?',
-            [monitorId]
-        );
+    /** Load every active monitor and spread their first checks out over a few seconds. */
+    async startAll() {
+        const [rows] = await this.db.query('SELECT * FROM monitors WHERE active = 1 ORDER BY id');
+        const spreadMs = Math.min(30000, rows.length * 1000);
+        rows.forEach((monitor, i) => {
+            const delay = rows.length > 1 ? Math.floor((i / rows.length) * spreadMs) : 0;
+            this.schedule(monitor, delay);
+        });
+        logger.info(`Started ${rows.length} monitors`);
+        return rows.length;
+    }
 
+    /** (Re)load a monitor from the database and (re)start its schedule. */
+    async startMonitor(monitorId) {
+        const id = Number(monitorId);
+        const [rows] = await this.db.execute('SELECT * FROM monitors WHERE id = ?', [id]);
         if (rows.length === 0) {
             throw new Error('Monitor not found');
         }
-
         const monitor = rows[0];
-        
-        // Stop existing monitor if running
-        if (this.monitors.has(monitorId)) {
-            this.stopMonitor(monitorId);
+        this.stopMonitor(id);
+        if (!monitor.active) {
+            return false;
         }
-
-        const checkFunction = async () => {
-            try {
-                let status = false;
-                let responseTime = null;
-                let errorMessage = null;
-
-                const startTime = Date.now();
-
-                switch (monitor.type) {
-                    case 'http':
-                        status = await this.checkHttp(monitor.url);
-                        break;
-                    case 'tcp':
-                        status = await this.checkTcp(monitor.url, monitor.port);
-                        break;
-                    case 'ssl':
-                        const sslStatus = await this.checkSsl(monitor.url);
-                        status = sslStatus.valid;
-                        errorMessage = sslStatus.daysRemaining ? 
-                            `SSL certificate expires in ${sslStatus.daysRemaining} days` : 
-                            sslStatus.error;
-                        break;
-                }
-
-                responseTime = Date.now() - startTime;
-
-                // Log result
-                await this.logResult(monitor.id, status, responseTime, errorMessage);
-
-            } catch (error) {
-                logger.error(`Error checking monitor ${monitor.id}:`, error);
-                await this.logResult(monitor.id, false, null, error.message);
-            }
-        };
-
-        // Start the interval
-        const intervalId = setInterval(checkFunction, monitor.interval_seconds * 1000);
-        this.monitors.set(monitorId, intervalId);
-
-        // Run first check immediately
-        await checkFunction();
+        this.schedule(monitor, 0);
+        return true;
     }
 
     stopMonitor(monitorId) {
-        const intervalId = this.monitors.get(monitorId);
-        if (intervalId) {
-            clearInterval(intervalId);
-            this.monitors.delete(monitorId);
-        }
+        const id = Number(monitorId);
+        clearTimeout(this.timers.get(id));
+        this.timers.delete(id);
+        this.monitors.delete(id);
     }
 
-    async checkHttp(url) {
-        try {
-            const response = await axios.get(url, {
-                timeout: config.monitor.timeouts.http,
-                validateStatus: null, // Don't throw on error status codes
-                maxRedirects: 5
-            });
-            
-            // Consider 200-399 as success, anything else (including 4xx and 5xx) as down
-            const status = response.status >= 200 && response.status < 400;
-            
-            // Log detailed information for debugging
-            logger.info(`HTTP check for ${url}: status code ${response.status} - ${status ? 'UP' : 'DOWN'}`);
-            
-            return status;
-        } catch (error) {
-            // Log detailed error information
-            if (error.response) {
-                // The request was made and the server responded with a status code
-                // that falls out of the range of 2xx
-                logger.error(`HTTP check failed for ${url}: Status ${error.response.status}`);
-            } else if (error.request) {
-                // The request was made but no response was received
-                logger.error(`HTTP check failed for ${url}: No response received`);
-            } else {
-                // Something happened in setting up the request that triggered an Error
-                logger.error(`HTTP check failed for ${url}: ${error.message}`);
+    get size() {
+        return this.monitors.size;
+    }
+
+    /**
+     * Run checks on a self-rescheduling timer so a slow check can never overlap
+     * the next one for the same monitor.
+     */
+    schedule(monitor, delayMs) {
+        const id = Number(monitor.id);
+        this.monitors.set(id, monitor);
+        const intervalMs = Math.max(10, monitor.interval_seconds || 60) * 1000;
+
+        const tick = async () => {
+            const started = Date.now();
+            await this.runCheck(id);
+            // Monitor may have been stopped or restarted while the check ran.
+            if (this.stopped || this.monitors.get(id) !== monitor) {
+                return;
             }
-            
-            return false;
+            const wait = Math.max(1000, intervalMs - (Date.now() - started));
+            this.timers.set(id, setTimeout(tick, wait));
+        };
+
+        this.timers.set(id, setTimeout(tick, delayMs));
+    }
+
+    async runCheck(id) {
+        const monitor = this.monitors.get(id);
+        if (!monitor || this.inFlight.has(id)) {
+            return;
+        }
+        this.inFlight.add(id);
+        try {
+            const result = await this.performCheck(monitor);
+            logger.debug(`Check ${monitor.id} (${monitor.name}): ${result.up ? 'UP' : 'DOWN'} ${result.responseTime}ms ${result.error || ''}`);
+            await this.recordResult(monitor, result);
+        } catch (error) {
+            logger.error(`Error checking monitor ${id}: ${error.message}`);
+        } finally {
+            this.inFlight.delete(id);
         }
     }
 
-    async checkTcp(host, port) {
+    async performCheck(monitor) {
+        const started = Date.now();
+        let outcome;
+        try {
+            switch (monitor.type) {
+                case 'http':
+                    outcome = await this.checkHttp(monitor);
+                    break;
+                case 'tcp':
+                    outcome = await this.checkTcp(monitor.url, monitor.port);
+                    break;
+                case 'ssl':
+                    outcome = await this.checkSsl(monitor.url);
+                    break;
+                default:
+                    outcome = { up: false, error: `Unknown monitor type "${monitor.type}"` };
+            }
+        } catch (error) {
+            outcome = { up: false, error: error.message };
+        }
+        return { ...outcome, responseTime: Date.now() - started };
+    }
+
+    async checkHttp(monitor) {
+        try {
+            const response = await axios.get(monitor.url, {
+                timeout: config.monitor.timeouts.http,
+                validateStatus: null,
+                maxRedirects: 5,
+                // Only the status line matters; don't download the page body.
+                responseType: 'stream'
+            });
+            response.data.destroy();
+
+            const code = response.status;
+            const up = monitor.expected_status_code
+                ? code === Number(monitor.expected_status_code)
+                : code >= 200 && code < 400;
+            return { up, error: up ? null : `HTTP ${code}` };
+        } catch (error) {
+            return { up: false, error: describeNetworkError(error) };
+        }
+    }
+
+    checkTcp(host, port) {
         return new Promise((resolve) => {
             const socket = new net.Socket();
+            const finish = (result) => {
+                socket.destroy();
+                resolve(result);
+            };
             socket.setTimeout(config.monitor.timeouts.tcp);
-            socket.on('connect', () => {
-                logger.info(`TCP check for ${host}:${port} succeeded`);
-                socket.destroy();
-                resolve(true);
-            });
-            socket.on('error', (err) => {
-                logger.error(`TCP check for ${host}:${port} failed: ${err.message}`);
-                socket.destroy();
-                resolve(false);
-            });
-            socket.on('timeout', () => {
-                logger.error(`TCP check for ${host}:${port} timed out`);
-                socket.destroy();
-                resolve(false);
-            });
+            socket.once('connect', () => finish({ up: true, error: null }));
+            socket.once('error', (err) => finish({ up: false, error: describeNetworkError(err) }));
+            socket.once('timeout', () => finish({ up: false, error: 'Connection timed out' }));
             socket.connect(port, host);
         });
     }
 
-    async checkSsl(host) {
+    checkSsl(host) {
         return new Promise((resolve) => {
-            const socket = tls.connect({
-                host: host,
-                port: 443,
-                timeout: config.monitor.timeouts.ssl,
-            }, () => {
+            const socket = tls.connect({ host, port: 443, servername: host, timeout: config.monitor.timeouts.ssl }, () => {
                 const cert = socket.getPeerCertificate();
-                const valid = socket.authorized;
-                
-                if (valid && cert) {
-                    const daysRemaining = Math.floor(
-                        (new Date(cert.valid_to) - new Date()) / (1000 * 60 * 60 * 24)
-                    );
+                if (socket.authorized && cert && cert.valid_to) {
+                    const daysRemaining = Math.floor((new Date(cert.valid_to) - Date.now()) / 86400000);
                     socket.destroy();
-                    resolve({ valid: true, daysRemaining });
+                    resolve({ up: true, error: null, note: `SSL certificate expires in ${daysRemaining} days` });
                 } else {
+                    const reason = socket.authorizationError || 'Invalid certificate';
                     socket.destroy();
-                    resolve({ valid: false, error: 'Invalid certificate' });
+                    resolve({ up: false, error: String(reason) });
                 }
             });
-
-            socket.on('error', (error) => {
+            socket.once('error', (error) => {
                 socket.destroy();
-                resolve({ valid: false, error: error.message });
+                resolve({ up: false, error: describeNetworkError(error) });
             });
-
-            socket.on('timeout', () => {
+            socket.once('timeout', () => {
                 socket.destroy();
-                resolve({ valid: false, error: 'Connection timeout' });
+                resolve({ up: false, error: 'Connection timed out' });
             });
         });
     }
 
-    async logResult(monitorId, status, responseTime, errorMessage) {
+    /**
+     * Persist one check result. Uses its own pooled connection and a short transaction
+     * with the monitor_status row locked, so concurrent checks never interleave.
+     */
+    async recordResult(monitor, { up, responseTime, error, note }) {
+        const id = Number(monitor.id);
+        const threshold = config.monitor.outageThresholdSeconds;
+        const message = up ? (note || null) : (error || 'Check failed');
+        const today = localDate();
+        const webhooks = [];
+
+        const conn = await this.db.getConnection();
         try {
-            // Get monitor info
-            const [monitorRows] = await this.db.execute(
-                'SELECT name, url, type, webhook_url FROM monitors WHERE id = ?',
-                [monitorId]
+            await conn.beginTransaction();
+
+            const [[status]] = await conn.execute(
+                'SELECT * FROM monitor_status WHERE monitor_id = ? FOR UPDATE',
+                [id]
             );
-            
-            if (monitorRows.length === 0) {
-                logger.error(`Failed to log result: Monitor with ID ${monitorId} not found`);
+
+            if (!status) {
+                await conn.execute(
+                    `INSERT INTO monitor_status (monitor_id, current_status, status_since, last_check_time,
+                        last_response_time, last_error_message, todays_checks, todays_successful_checks,
+                        daily_uptime_percentage, stats_date)
+                     VALUES (?, 1, NOW(), NOW(), ?, ?, 1, ?, ?, ?)`,
+                    [id, responseTime, message, up ? 1 : 0, up ? 100 : 0, today]
+                );
+                if (!up) {
+                    await conn.execute(
+                        'INSERT INTO monitor_potential_outages (monitor_id, started_at, error_message) VALUES (?, NOW(), ?) ON DUPLICATE KEY UPDATE error_message = VALUES(error_message)',
+                        [id, message]
+                    );
+                }
+                await conn.commit();
                 return;
             }
-            
-            const monitor = monitorRows[0];
-            
-            // Get current status and any pending incident information
-            const [statusRows] = await this.db.execute(
-                'SELECT current_status, status_since, last_check_time FROM monitor_status WHERE monitor_id = ?',
-                [monitorId]
+
+            if (!status.stats_date) {
+                status.stats_date = today;
+            } else {
+                await rolloverRow(conn, status, today);
+            }
+
+            const [[potential]] = await conn.execute(
+                'SELECT started_at, TIMESTAMPDIFF(SECOND, started_at, NOW()) AS duration FROM monitor_potential_outages WHERE monitor_id = ?',
+                [id]
             );
-            
-            const previousStatus = statusRows.length > 0 ? Boolean(statusRows[0].current_status) : null;
-            const statusChanged = previousStatus !== null && previousStatus !== status;
-            
-            // Begin transaction
-            await this.db.beginTransaction();
-            
-            try {
-                // Check for existing open incidents to prevent duplicates
-                const [existingIncidents] = await this.db.execute(
-                    'SELECT id FROM monitor_incidents WHERE monitor_id = ? AND ended_at IS NULL',
-                    [monitorId]
-                );
-                const hasOpenIncident = existingIncidents.length > 0;
-                
-                // Update monitor counters and last_check_time in all cases
-                if (statusRows.length === 0) {
-                    // First check for this monitor - insert with current status
-                    await this.db.execute(
-                        `INSERT INTO monitor_status (
-                            monitor_id, current_status, status_since, last_check_time,
-                            last_response_time, last_error_message, todays_checks,
-                            todays_successful_checks, daily_uptime_percentage
-                        ) VALUES (?, ?, NOW(), NOW(), ?, ?, 1, ?, 100)`,
-                        [monitorId, status ? 1 : 0, responseTime, errorMessage, status ? 1 : 0]
+
+            let currentStatus = Number(status.current_status);
+            let setStatusSinceNow = false;
+            let setStatusSinceTo = null;
+
+            if (up) {
+                if (potential || currentStatus === 0) {
+                    const [openIncidents] = await conn.execute(
+                        'SELECT id FROM monitor_incidents WHERE monitor_id = ? AND ended_at IS NULL',
+                        [id]
+                    );
+
+                    if (openIncidents.length > 0) {
+                        await conn.execute(
+                            `UPDATE monitor_incidents
+                             SET ended_at = NOW(), duration_seconds = TIMESTAMPDIFF(SECOND, started_at, NOW())
+                             WHERE monitor_id = ? AND ended_at IS NULL`,
+                            [id]
+                        );
+                        setStatusSinceNow = true;
+                        webhooks.push({ up: true });
+                        logger.info(`Monitor ${id} (${monitor.name}) recovered; incident closed`);
+                    } else if (potential && potential.duration >= threshold) {
+                        // Crossed the threshold between two checks: record it after the fact.
+                        await conn.execute(
+                            `INSERT INTO monitor_incidents (monitor_id, started_at, ended_at, error_message, duration_seconds)
+                             VALUES (?, ?, NOW(), ?, ?)`,
+                            [id, potential.started_at, status.last_error_message, potential.duration]
+                        );
+                        setStatusSinceNow = true;
+                        webhooks.push({ up: true });
+                        logger.info(`Monitor ${id} (${monitor.name}) recovered after ${potential.duration}s outage`);
+                    }
+
+                    if (potential) {
+                        await conn.execute('DELETE FROM monitor_potential_outages WHERE monitor_id = ?', [id]);
+                    }
+                }
+                currentStatus = 1;
+            } else {
+                let duration = 0;
+                let startedAt = null;
+                if (potential) {
+                    duration = Number(potential.duration);
+                    startedAt = potential.started_at;
+                    await conn.execute(
+                        'UPDATE monitor_potential_outages SET error_message = ? WHERE monitor_id = ?',
+                        [message, id]
                     );
                 } else {
-                    // For existing monitors, we need to handle status changes carefully
-                    
-                    // Case 1: No status change - just update check time and counters
-                    if (!statusChanged) {
-                        await this.db.execute(
-                            `UPDATE monitor_status SET
-                                last_check_time = NOW(),
-                                last_response_time = ?,
-                                last_error_message = ?,
-                                todays_checks = todays_checks + 1,
-                                todays_successful_checks = todays_successful_checks + ?,
-                                daily_uptime_percentage = (todays_successful_checks * 100.0 / todays_checks)
-                            WHERE monitor_id = ?`,
-                            [responseTime, errorMessage, status ? 1 : 0, monitorId]
-                        );
-                    }
-                    // Case 2: Status changing TO DOWN - track internally but don't update status_since yet
-                    else if (status === false) {
-                        // We'll update current_status but keep the same status_since for now
-                        // This prevents brief outages from affecting "up since" time
-                        await this.db.execute(
-                            `UPDATE monitor_status SET
-                                current_status = 0,
-                                last_check_time = NOW(),
-                                last_response_time = ?,
-                                last_error_message = ?,
-                                todays_checks = todays_checks + 1,
-                                todays_successful_checks = todays_successful_checks + 0,
-                                daily_uptime_percentage = (todays_successful_checks * 100.0 / todays_checks)
-                            WHERE monitor_id = ?`,
-                            [responseTime, errorMessage, monitorId]
-                        );
-                        
-                        // Insert a temporary record to track the start of this potential outage
-                        // We use a table variable or temporary table so it won't affect the status page
-                        await this.db.execute(
-                            `INSERT INTO monitor_potential_outages (monitor_id, started_at, error_message)
-                             VALUES (?, NOW(), ?)
-                             ON DUPLICATE KEY UPDATE started_at = NOW(), error_message = ?`,
-                            [monitorId, errorMessage, errorMessage]
-                        );
-                        
-                        logger.error(`Monitor ${monitorId} (${monitor.name}) changed status to DOWN - tracking potential outage`, {
-                            monitorId,
-                            name: monitor.name,
-                            error: errorMessage
-                        });
-                    }
-                    // Case 3: Status changing TO UP after being DOWN
-                    else if (status === true) {
-                        // Check if we had a potential outage and how long it lasted
-                        const [potentialOutage] = await this.db.execute(
-                            `SELECT started_at, TIMESTAMPDIFF(SECOND, started_at, NOW()) as duration_seconds
-                             FROM monitor_potential_outages
-                             WHERE monitor_id = ?`,
-                            [monitorId]
-                        );
-                        
-                        // If there was a potential outage that lasted 2+ minutes
-                        if (potentialOutage.length > 0 && potentialOutage[0].duration_seconds >= 120) {
-                            // 1. Update status_since to the outage start time (we're now officially considering this significant)
-                            await this.db.execute(
-                                `UPDATE monitor_status SET
-                                    current_status = 1,
-                                    status_since = NOW(), -- Reset status_since to now (recovery time)
-                                    last_check_time = NOW(),
-                                    last_response_time = ?,
-                                    last_error_message = ?,
-                                    todays_checks = todays_checks + 1,
-                                    todays_successful_checks = todays_successful_checks + 1,
-                                    daily_uptime_percentage = (todays_successful_checks * 100.0 / todays_checks)
-                                WHERE monitor_id = ?`,
-                                [responseTime, errorMessage, monitorId]
-                            );
-                            
-                            // Close any existing open incidents to prevent duplicates
-                            if (hasOpenIncident) {
-                                await this.db.execute(
-                                    `UPDATE monitor_incidents 
-                                     SET ended_at = NOW(), 
-                                         duration_seconds = TIMESTAMPDIFF(SECOND, started_at, NOW())
-                                     WHERE monitor_id = ? AND ended_at IS NULL`,
-                                    [monitorId]
-                                );
-                                logger.info(`Closed existing open incident for monitor ${monitorId} (${monitor.name})`);
-                            } else {
-                                // 2. Create a new closed incident record if none exists
-                                await this.db.execute(
-                                    `INSERT INTO monitor_incidents 
-                                     (monitor_id, started_at, ended_at, error_message, duration_seconds)
-                                     VALUES (?, ?, NOW(), ?, ?)`,
-                                    [monitorId, potentialOutage[0].started_at, errorMessage, potentialOutage[0].duration_seconds]
-                                );
-                            }
-                            
-                            logger.info(`Monitor ${monitorId} (${monitor.name}) recovered after significant outage of ${potentialOutage[0].duration_seconds} seconds`, {
-                                monitorId,
-                                name: monitor.name
-                            });
-                            
-                            // 3. Send recovery webhook
-                            if (monitor.webhook_url) {
-                                await this.sendWebhook(monitor, status, responseTime, null);
-                            }
-                        } else {
-                            // This was a brief outage, just restore status without changing status_since
-                            await this.db.execute(
-                                `UPDATE monitor_status SET
-                                    current_status = 1,
-                                    last_check_time = NOW(),
-                                    last_response_time = ?,
-                                    last_error_message = ?,
-                                    todays_checks = todays_checks + 1,
-                                    todays_successful_checks = todays_successful_checks + 1,
-                                    daily_uptime_percentage = (todays_successful_checks * 100.0 / todays_checks)
-                                WHERE monitor_id = ?`,
-                                [responseTime, errorMessage, monitorId]
-                            );
-                            
-                            // Close any existing open incidents (shouldn't happen, but as a safeguard)
-                            if (hasOpenIncident) {
-                                await this.db.execute(
-                                    `UPDATE monitor_incidents 
-                                     SET ended_at = NOW(), 
-                                         duration_seconds = TIMESTAMPDIFF(SECOND, started_at, NOW())
-                                     WHERE monitor_id = ? AND ended_at IS NULL`,
-                                    [monitorId]
-                                );
-                                logger.info(`Closed existing brief incident for monitor ${monitorId} (${monitor.name})`);
-                            }
-                            
-                            logger.info(`Monitor ${monitorId} (${monitor.name}) recovered after brief outage - no incident recorded`, {
-                                monitorId,
-                                name: monitor.name
-                            });
-                        }
-                        
-                        // Clean up the potential outage entry
-                        await this.db.execute(
-                            `DELETE FROM monitor_potential_outages WHERE monitor_id = ?`,
-                            [monitorId]
-                        );
-                    }
-                }
-                
-                // Check if we need to create a significant outage incident while still DOWN
-                if (status === false) {
-                    // Check if we've been down long enough
-                    const [potentialOutage] = await this.db.execute(
-                        `SELECT started_at, TIMESTAMPDIFF(SECOND, started_at, NOW()) as duration_seconds
-                         FROM monitor_potential_outages
-                         WHERE monitor_id = ?`,
-                        [monitorId]
+                    await conn.execute(
+                        'INSERT INTO monitor_potential_outages (monitor_id, started_at, error_message) VALUES (?, NOW(), ?)',
+                        [id, message]
                     );
-                    
-                    if (potentialOutage.length > 0) {
-                        const duration = potentialOutage[0].duration_seconds;
-                        
-                        // If we just crossed the 2-minute threshold
-                        if (duration >= 120 && duration < 120 + (monitor.interval_seconds || 60)) {
-                            // It's been 2+ minutes, officially mark as a significant outage
-                            
-                            // 1. Update status_since to the outage start time
-                            await this.db.execute(
-                                `UPDATE monitor_status SET
-                                    status_since = ?
-                                WHERE monitor_id = ?`,
-                                [potentialOutage[0].started_at, monitorId]
-                            );
-                            
-                            // Only create an incident if there isn't already an open one
-                            if (!hasOpenIncident) {
-                                // 2. Create an open incident
-                                await this.db.execute(
-                                    `INSERT INTO monitor_incidents (monitor_id, started_at, error_message)
-                                     VALUES (?, ?, ?)`,
-                                    [monitorId, potentialOutage[0].started_at, errorMessage]
-                                );
-                                
-                                logger.error(`Monitor ${monitorId} (${monitor.name}) has been DOWN for 2+ minutes - significant outage confirmed`, {
-                                    monitorId,
-                                    name: monitor.name,
-                                    duration: duration
-                                });
-                                
-                                // 3. Send outage webhook
-                                if (monitor.webhook_url) {
-                                    await this.sendWebhook(monitor, status, responseTime, errorMessage);
-                                }
-                            } else {
-                                logger.info(`Monitor ${monitorId} (${monitor.name}) has been DOWN for 2+ minutes but incident already exists`, {
-                                    monitorId,
-                                    name: monitor.name,
-                                    duration: duration
-                                });
-                            }
-                        }
-                    }
+                    logger.warning(`Monitor ${id} (${monitor.name}) failed a check: ${message}`);
                 }
-                
-                await this.db.commit();
-                
-            } catch (error) {
-                await this.db.rollback();
-                throw error;
+
+                if (startedAt && duration >= threshold) {
+                    const [openIncidents] = await conn.execute(
+                        'SELECT id FROM monitor_incidents WHERE monitor_id = ? AND ended_at IS NULL',
+                        [id]
+                    );
+                    if (openIncidents.length === 0) {
+                        await conn.execute(
+                            'INSERT INTO monitor_incidents (monitor_id, started_at, error_message) VALUES (?, ?, ?)',
+                            [id, startedAt, message]
+                        );
+                        webhooks.push({ up: false, error: message });
+                        logger.error(`Monitor ${id} (${monitor.name}) DOWN for ${duration}s - incident opened: ${message}`);
+                    }
+                    if (currentStatus !== 0 || openIncidents.length === 0) {
+                        setStatusSinceTo = startedAt;
+                    }
+                    currentStatus = 0;
+                }
             }
-        } catch (error) {
-            logger.error(`Error logging result for monitor ${monitorId}:`, error);
+
+            const checks = status.todays_checks + 1;
+            const successes = status.todays_successful_checks + (up ? 1 : 0);
+            const pct = Math.round((successes * 10000) / checks) / 100;
+
+            const sets = [
+                'current_status = ?', 'last_check_time = NOW()', 'last_response_time = ?',
+                'last_error_message = ?', 'todays_checks = ?', 'todays_successful_checks = ?',
+                'daily_uptime_percentage = ?', 'stats_date = ?'
+            ];
+            const params = [currentStatus, responseTime, message, checks, successes, pct, status.stats_date];
+            if (setStatusSinceNow) {
+                sets.push('status_since = NOW()');
+            } else if (setStatusSinceTo) {
+                sets.push('status_since = ?');
+                params.push(setStatusSinceTo);
+            }
+            params.push(id);
+
+            await conn.execute(`UPDATE monitor_status SET ${sets.join(', ')} WHERE monitor_id = ?`, params);
+            await conn.commit();
+        } catch (err) {
+            await conn.rollback().catch(() => {});
+            logger.error(`Error recording result for monitor ${id}: ${err.message}`);
+            return;
+        } finally {
+            conn.release();
+        }
+
+        // Network calls happen after commit so they never hold row locks.
+        for (const hook of webhooks) {
+            await this.sendWebhook(monitor, hook.up, hook.error);
         }
     }
 
-    async getPreviousStatus(monitorId) {
-        const [rows] = await this.db.execute(
-            'SELECT status FROM monitor_logs WHERE monitor_id = ? ORDER BY checked_at DESC LIMIT 1',
-            [monitorId]
-        );
-        return rows.length > 0 ? rows[0].status : null;
-    }
-
-    async sendWebhook(monitor, status, responseTime, errorMessage) {
-        var statusName = "UP",
-        statusIcon = "🟢";
-        if(status == 0) {
-            statusName = "DOWN",
-            statusIcon = "🔴";
+    async sendWebhook(monitor, up, errorMessage) {
+        if (!monitor.webhook_url) {
+            return;
         }
+        const text = up
+            ? `🟢 ${monitor.name} is UP`
+            : `🔴 ${monitor.name} is DOWN${errorMessage ? ` (${errorMessage})` : ''}`;
         try {
             await axios.post(monitor.webhook_url, {
-                username: "Uptime Bot",
-                icon_url: "https://uptime.jointlystudios.com/images/uptime-logo.png",
-                text: statusIcon + " " + monitor.name + " is " + statusName
-            });
+                username: 'Uptime Bot',
+                icon_url: `${config.app.url}/images/uptime-logo.png`,
+                text
+            }, { timeout: config.monitor.timeouts.webhook });
         } catch (error) {
-            logger.error(`Error sending webhook for monitor ${monitor.id}:`, error);
+            logger.error(`Error sending webhook for monitor ${monitor.id}: ${error.message}`);
         }
     }
+}
+
+function describeNetworkError(error) {
+    if (!error) return 'Unknown error';
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT' || /timeout/i.test(error.message || '')) {
+        return 'Connection timed out';
+    }
+    const codes = {
+        ENOTFOUND: 'DNS lookup failed',
+        EAI_AGAIN: 'DNS lookup failed',
+        ECONNREFUSED: 'Connection refused',
+        ECONNRESET: 'Connection reset',
+        EHOSTUNREACH: 'Host unreachable',
+        CERT_HAS_EXPIRED: 'SSL certificate expired',
+        DEPTH_ZERO_SELF_SIGNED_CERT: 'Self-signed SSL certificate',
+        ERR_TLS_CERT_ALTNAME_INVALID: 'SSL certificate does not match host'
+    };
+    return codes[error.code] || error.message || String(error);
 }
 
 module.exports = UptimeMonitor;

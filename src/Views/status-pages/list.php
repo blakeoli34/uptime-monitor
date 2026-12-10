@@ -35,7 +35,7 @@
                                         <span class="icon">
                                             <i class="fas fa-signal"></i>
                                         </span>
-                                        <span class="has-text-weight-bold"><?= html_entity_decode(htmlspecialchars($page['name'])) ?></span>
+                                        <span class="has-text-weight-bold"><?= e($page['name']) ?></span>
                                     </span>
                                 </div>
                             </div>
@@ -51,7 +51,7 @@
                                         </div>
                                         <div class="dropdown-menu">
                                             <div class="dropdown-content">
-                                                <a href="/status/<?= $page['slug'] ?>" target="_blank" class="dropdown-item">
+                                                <a href="/status/<?= e($page['slug']) ?>" target="_blank" class="dropdown-item">
                                                     <span class="icon-text">
                                                         <span class="icon"><i class="fas fa-external-link-alt"></i></span>
                                                         <span>View Page</span>
@@ -65,7 +65,7 @@
                                                 </a>
                                                 <hr class="dropdown-divider">
                                                 <a href="#" class="dropdown-item has-text-danger" 
-                                                   onclick="confirmDelete(<?= $page['id'] ?>, '<?= htmlspecialchars($page['name']) ?>')">
+                                                   onclick="confirmDelete(<?= (int)$page['id'] ?>, <?= e(json_encode($page['name'])) ?>)">
                                                     <span class="icon-text">
                                                         <span class="icon"><i class="fas fa-trash"></i></span>
                                                         <span>Delete</span>
@@ -84,13 +84,13 @@
                                 <span class="icon">
                                     <i class="fas fa-link"></i>
                                 </span>
-                                <span><?= $config['app']['url'] ?>/status/<?= htmlspecialchars($page['slug']) ?></span>
+                                <span><?= e($config['app']['url']) ?>/status/<?= htmlspecialchars($page['slug']) ?></span>
                             </span>
                         </p>
 
                         <!-- Description -->
                         <?php if (!empty($page['description'])): ?>
-                            <p class="has-text-grey mb-3"><?= html_entity_decode(htmlspecialchars($page['description'])) ?></p>
+                            <p class="has-text-grey mb-3"><?= e($page['description']) ?></p>
                         <?php endif; ?>
 
                         <!-- Tags/Status -->
@@ -132,6 +132,7 @@
         </section>
         <footer class="modal-card-foot">
             <form id="deleteForm" method="POST">
+                <?= \Core\CSRF::getFormField() ?>
                 <button class="button is-danger">Delete</button>
             </form>
             <button class="button" onclick="closeDeleteModal()">Cancel</button>

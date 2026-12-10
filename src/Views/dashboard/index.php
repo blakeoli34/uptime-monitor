@@ -45,7 +45,7 @@
             <div class="box">
                 <h2 class="title is-4">Recent Incidents</h2>
                 <?php if (empty($recentIncidents)): ?>
-                    <p class="has-text-grey">No incidents in the last 24 hours.</p>
+                    <p class="has-text-grey">No incidents in the last 7 days.</p>
                 <?php else: ?>
                     <table class="table is-fullwidth">
                     <thead>
@@ -58,13 +58,13 @@
                         <tbody>
                             <?php foreach ($recentIncidents as $incident): ?>
                             <tr>
-                                <td><?= html_entity_decode(htmlspecialchars($incident['name'])) ?></td>
-                                <td><?= (new DateTime($incident['started_at']))->format('n/j/Y g:ia') ?></td>
+                                <td><?= e($incident['name']) ?></td>
+                                <td><?= \Core\Time::format($incident['started_at'], 'n/j/Y g:ia') ?></td>
                                 <td>
                                     <?php if ($incident['ended_at']): ?>
-                                        <?= $this->formatUptime($incident['duration_seconds'], false) ?>
+                                        <?= \Core\Time::duration($incident['duration_seconds'], false) ?>
                                     <?php else: ?>
-                                        <span class="has-text-danger">Ongoing</span>
+                                        <span class="has-text-danger">Ongoing (<?= \Core\Time::duration($incident['duration_seconds'], false) ?>)</span>
                                     <?php endif; ?>
                                 </td>
                             </tr>
@@ -87,7 +87,7 @@
                             <div class="level is-mobile">
                                 <div class="level-left">
                                     <div class="level-item">
-                                        <p class="is-size-6"><?= html_entity_decode(htmlspecialchars($monitor['name'])) ?></p>
+                                        <p class="is-size-6"><?= e($monitor['name']) ?></p>
                                     </div>
                                 </div>
                                 <div class="level-right">

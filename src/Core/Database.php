@@ -20,6 +20,8 @@ class Database {
                     \PDO::ATTR_EMULATE_PREPARES => false
                 ]
             );
+            // All TIMESTAMP values are exchanged in UTC; see Core\Time for display rules.
+            $this->connection->exec("SET time_zone = '+00:00'");
         } catch (\PDOException $e) {
             throw new \Exception("Connection failed: " . $e->getMessage());
         }

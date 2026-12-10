@@ -16,6 +16,7 @@ coverage/
 dist/
 build/
 config.js
+!src/utils/config.js
 
 # PHP Frontend
 /vendor/

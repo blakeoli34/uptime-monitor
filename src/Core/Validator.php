@@ -103,7 +103,8 @@ class Validator {
     private function sanitizeField($value, $rule) {
         switch ($rule) {
             case 'string':
-                return htmlspecialchars(strip_tags(trim($value)), ENT_QUOTES, 'UTF-8');
+                // Stored as plain text; views escape on output with e().
+                return strip_tags(trim($value));
             
             case 'url':
                 return filter_var($value, FILTER_SANITIZE_URL);

@@ -6,6 +6,13 @@ class AuthController extends BaseController {
         parent::__construct();
     }
 
+    /** Public sign-up is off unless ALLOW_REGISTRATION=true in .env. */
+    private function requireRegistrationOpen() {
+        if (!\Core\Config::get('app.allow_registration')) {
+            $this->error('Registration is closed.', 404);
+        }
+    }
+
     public function showLogin() {
         if ($this->auth->isLoggedIn()) {
             $this->redirect('/');
@@ -14,6 +21,7 @@ class AuthController extends BaseController {
     }
 
     public function showRegister() {
+        $this->requireRegistrationOpen();
         if ($this->auth->isLoggedIn()) {
             $this->redirect('/');
         }
@@ -59,6 +67,7 @@ class AuthController extends BaseController {
     }
     
     public function register() {
+        $this->requireRegistrationOpen();
         if (!\Core\CSRF::validateToken($_POST['csrf_token'] ?? '')) {
             $_SESSION['flash'] = ['type' => 'danger', 'message' => 'Invalid security token'];
             $this->redirect('/register');

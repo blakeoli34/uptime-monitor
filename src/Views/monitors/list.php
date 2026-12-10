@@ -34,7 +34,7 @@
                                         <span class="icon <?= $monitor['current_status'] ? 'has-text-success' : 'has-text-danger' ?>">
                                             <i class="fas <?= $monitor['current_status'] ? 'fa-check-circle' : 'fa-exclamation-circle' ?>"></i>
                                         </span>
-                                        <span class="has-text-weight-bold"><?= html_entity_decode(htmlspecialchars($monitor['name'])) ?></span>
+                                        <span class="has-text-weight-bold"><?= e($monitor['name']) ?></span>
                                     </span>
                                 </div>
                             </div>
@@ -85,7 +85,7 @@
                                 <span class="icon">
                                     <i class="fas fa-calendar-alt"></i>
                                 </span>
-                                <span>Created <?= (new DateTime($monitor['created_at']))->format('F j, Y') ?></span>
+                                <span>Created <?= \Core\Time::format($monitor['created_at'], 'F j, Y') ?></span>
                             </span>
                         </p>
 
@@ -127,6 +127,7 @@
         </section>
         <footer class="modal-card-foot">
             <form id="deleteForm" method="POST">
+                <?= \Core\CSRF::getFormField() ?>
                 <button class="button is-danger">Delete</button>
             </form>
             <button class="button" onclick="closeDeleteModal()">Cancel</button>

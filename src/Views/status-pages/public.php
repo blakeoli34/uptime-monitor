@@ -1,18 +1,18 @@
 <?php
-use Core\Config;
-error_log("Status page incidents: " . json_encode($incidents));
-function getStatusColor($uptime) {
+use Core\Time;
+
+$statusColor = function ($uptime) {
     if ($uptime >= 99) return '#48c774';
     if ($uptime >= 90) return '#ffdd57';
     return '#f14668';
-}
+};
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= $pageTitle ?></title>
+    <title><?= e($pageTitle) ?></title>
     
     <!-- Favicon -->
     <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon.png">
@@ -22,7 +22,6 @@ function getStatusColor($uptime) {
     <link rel="shortcut icon" href="/images/favicon.ico">
     
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@0.9.4/css/bulma.min.css">
-    <meta http-equiv="refresh" content="60">
     <style>
         body {
             background-color: #f5f5f5;
@@ -186,9 +185,9 @@ function getStatusColor($uptime) {
         <div class="container">
             <div class="is-flex is-align-items-center mb-5">
                 <img src="/images/uptime-logo.png" alt="Logo" style="height: 40px; margin-right: 15px;">
-                <h1 class="title is-2 mb-0"><?= htmlspecialchars($page['name']) ?></h1>
+                <h1 class="title is-2 mb-0"><?= e($page['name']) ?></h1>
             </div>
-            <p class="is-size-4 mb-6"><?= html_entity_decode(htmlspecialchars($page['description'])) ?></p>
+            <p class="is-size-4 mb-6"><?= e($page['description']) ?></p>
 
             <!-- System Status Box -->
             <div class="box mb-6">
@@ -213,7 +212,7 @@ function getStatusColor($uptime) {
                 <div class="monitor-card">
                     <div class="is-flex is-justify-content-space-between is-align-items-start">
                         <div>
-                            <h3 class="is-size-4 is-size-6-mobile has-text-weight-medium mb-2"><?= $monitor['name']; ?></h3>
+                            <h3 class="is-size-4 is-size-6-mobile has-text-weight-medium mb-2"><?= e($monitor['name']) ?></h3>
                             <div class="is-flex is-align-items-center">
                                 <div class="status-indicator <?= $monitor['current_status'] ? 'pulse-green' : 'pulse-red' ?>"></div>
                                 <p class="has-text-grey"><?= number_format($monitor['total_uptime'] ?? 100, 1) ?>%</p>
@@ -224,24 +223,25 @@ function getStatusColor($uptime) {
                                 <?= $monitor['current_status'] ? '<span class="up">Up</span>' : '<span class="down">Down</span>' ?>
                             </p>
                             <p class="has-text-grey is-size-7">
-                                <?php if ($monitor['status_since']): ?>
-                                    for <?= $formatUptime($monitor['status_since']) ?>
-                                <?php else: ?>
-                                    just now
-                                <?php endif; ?>
+                                for <?= Time::since($monitor['status_since']) ?>
                             </p>
                         </div>
                     </div>
                     <div class="timeline-container">
-                    <?php foreach ($monitor['daily_status'] as $day): ?>
-                        <div class="timeline-bar" 
-                            style="background-color: <?= $day['date'] < $monitor['created_at'] ? '#ddd' : getStatusColor($day['uptime'] ?? 100) ?>" 
-                            title="<?php 
-                                $date = new DateTime($day['date']);
-                                $date->setTimezone(new DateTimeZone(Config::get('timezone') ?: 'America/Detroit'));
-                                echo $date->format('n/j/Y');
-                            ?><?= $day['date'] < $monitor['created_at'] ? ': Monitor not created yet' : ': ' . number_format($day['uptime'] ?? 100, 1) . '% uptime' ?>">
-                        </div>
+                    <?php foreach ($monitor['daily_status'] as $day):
+                        $label = date('n/j/Y', strtotime($day['date']));
+                        if ($day['state'] === 'before') {
+                            $color = '#ddd';
+                            $label .= ': Monitor not created yet';
+                        } elseif ($day['state'] === 'nodata') {
+                            $color = '#ddd';
+                            $label .= ': No data';
+                        } else {
+                            $color = $statusColor($day['uptime']);
+                            $label .= ': ' . number_format($day['uptime'], 1) . '% uptime';
+                        }
+                    ?>
+                        <div class="timeline-bar" style="background-color: <?= $color ?>" title="<?= e($label) ?>"></div>
                     <?php endforeach; ?>
                     </div>
                 </div>
@@ -259,19 +259,17 @@ function getStatusColor($uptime) {
                     <?php foreach ($incidents as $incident): ?>
                         <div class="incident-container mb-4 pb-4">
                             <div class="is-flex is-justify-content-space-between mb-2">
-                                <p class="has-text-weight-medium"><?= htmlspecialchars($incident['monitor_name']) ?></p>
+                                <p class="has-text-weight-medium"><?= e($incident['monitor_name']) ?></p>
                                 <p class="has-text-grey is-size-7">
-                                    <?php
-                                        $date = new DateTime($incident['started_at']);
-                                        echo $date->format('n/j/Y g:ia');
-                                    ?>
+                                    <?= Time::format($incident['started_at'], 'n/j/Y g:ia T') ?>
                                 </p>
                             </div>
                             <p class="has-text-grey is-size-7">
-                                Duration: <?= isset($incident['ended_at']) && $incident['ended_at'] ? 
-                                    $formatUptime($incident['duration_seconds'], false) : 'Ongoing' ?>
+                                Duration: <?= $incident['ended_at']
+                                    ? Time::duration($incident['duration_seconds'], false)
+                                    : 'Ongoing (' . Time::duration($incident['duration_seconds'], false) . ')' ?>
                                 <?php if (isset($incident['error_message']) && $incident['error_message']): ?>
-                                    <br>Error: <?= htmlspecialchars($incident['error_message']) ?>
+                                    <br>Error: <?= e($incident['error_message']) ?>
                                 <?php endif; ?>
                             </p>
                         </div>
@@ -297,12 +295,6 @@ function getStatusColor($uptime) {
         }
 
         updateCountdown();
-
-        function getStatusColor(uptime) {
-            if (uptime >= 99) return '#48c774';
-            if (uptime >= 90) return '#ffdd57';
-            return '#f14668';
-        }
     </script>
 </body>
 </html>

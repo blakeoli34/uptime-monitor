@@ -19,7 +19,9 @@ class Config {
                 'name' => self::env('APP_NAME', 'Uptime Monitor'),
                 'env' => self::env('APP_ENV', 'production'),
                 'url' => self::env('APP_URL', 'http://localhost'),
-                'debug' => self::env('APP_DEBUG', false),
+                'debug' => filter_var(self::env('APP_DEBUG', false), FILTER_VALIDATE_BOOLEAN),
+                'timezone' => self::env('TIMEZONE', 'America/Detroit'),
+                'allow_registration' => filter_var(self::env('ALLOW_REGISTRATION', false), FILTER_VALIDATE_BOOLEAN),
             ],
             'api' => [
                 'key' => self::env('API_KEY', ''),
@@ -65,8 +67,11 @@ class Config {
                 continue;
             }
 
+            if (strpos($line, '=') === false) {
+                continue;
+            }
             list($name, $value) = explode('=', $line, 2);
-            self::$env[trim($name)] = trim($value);
+            self::$env[trim($name)] = trim(trim($value), "\"'");
         }
     }
 

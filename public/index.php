@@ -1,8 +1,7 @@
 <?php
 
-// Force error logging
 error_reporting(E_ALL);
-ini_set('display_errors', 1);
+ini_set('display_errors', 0);
 
 // Handle static image files
 $requestUri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
@@ -53,11 +52,19 @@ if (strpos($requestUri, '/images/') === 0) {
 }
 
 require_once __DIR__ . '/../vendor/autoload.php';
+require_once __DIR__ . '/../src/Core/helpers.php';
 
 use Core\Router;
 use Core\Auth;
 use Core\Logger;
 use Core\Config;
+
+if (Config::get('app.debug')) {
+    ini_set('display_errors', 1);
+}
+// PHP's own clock (date(), footer year, etc.) follows the app timezone. Database
+// timestamps are always UTC and are converted through Core\Time.
+date_default_timezone_set(Config::get('app.timezone') ?: 'America/Detroit');
 
 session_start();
 // Error handling
@@ -113,6 +120,7 @@ $router->add('GET', '/status-pages/add', 'StatusPageController@create');
 $router->add('POST', '/status-pages/add', 'StatusPageController@store');
 $router->add('GET', '/status-pages/{id}/edit', 'StatusPageController@edit');
 $router->add('POST', '/status-pages/{id}/edit', 'StatusPageController@update');
+$router->add('POST', '/status-pages/{id}/delete', 'StatusPageController@delete');
 $router->add('GET', '/status/{slug}', 'StatusPageController@show');
 
 // Handle the request

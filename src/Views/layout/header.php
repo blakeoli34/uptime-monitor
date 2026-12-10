@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= $config['app']['name'] ?></title>
+    <title><?= e($config['app']['name']) ?></title>
     
     <!-- Favicon -->
     <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon.png">
@@ -28,8 +28,8 @@
     <nav class="navbar is-light" role="navigation" aria-label="main navigation">
         <div class="navbar-brand">
             <a class="navbar-item" href="/">
-                <img src="/images/uptime-logo.png" alt="<?= $config['app']['name'] ?> Logo">
-                <strong><?= $config['app']['name'] ?></strong>
+                <img src="/images/uptime-logo.png" alt="<?= e($config['app']['name']) ?> Logo">
+                <strong><?= e($config['app']['name']) ?></strong>
             </a>
 
             <a role="button" class="navbar-burger" aria-label="menu" aria-expanded="false" data-target="navbarBasic">

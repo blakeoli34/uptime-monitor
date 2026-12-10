@@ -3,6 +3,7 @@ namespace Controllers;
 
 use Core\Database;
 use Core\Config;
+use Core\Time;
 
 class StatusPageController extends BaseController {
     private $db;
@@ -43,6 +44,8 @@ class StatusPageController extends BaseController {
     }
 
     public function store() {
+        $this->auth->requireLogin();
+
         if (!\Core\CSRF::validateToken($_POST['csrf_token'] ?? '')) {
             $_SESSION['flash'] = ['type' => 'danger', 'message' => 'Invalid security token'];
             $this->redirect('/status-pages/add');
@@ -65,8 +68,6 @@ class StatusPageController extends BaseController {
                 'message' => 'Validation failed',
                 'errors' => $validator->getErrors()
             ];
-            var_dump($validator->getErrors());
-            die();
             $this->redirect('/status-pages/add');
             return;
         }
@@ -98,15 +99,16 @@ class StatusPageController extends BaseController {
             $pageId = $this->db->getConnection()->lastInsertId();
             
             // Handle monitor associations
-            if (!empty($_POST['monitor_ids'])) {
-                $values = array_fill(0, count($_POST['monitor_ids']), "(?, ?)");
+            $monitorIds = $this->ownedMonitorIds((array)($_POST['monitor_ids'] ?? []), (int)$userId);
+            if ($monitorIds) {
+                $values = array_fill(0, count($monitorIds), "(?, ?)");
                 $sql = "INSERT INTO status_page_monitors (status_page_id, monitor_id) VALUES " . 
                        implode(', ', $values);
                 
                 $params = [];
-                foreach ($_POST['monitor_ids'] as $monitorId) {
+                foreach ($monitorIds as $monitorId) {
                     $params[] = $pageId;
-                    $params[] = (int)$monitorId;
+                    $params[] = $monitorId;
                 }
                 
                 $this->db->query($sql, $params);
@@ -128,6 +130,8 @@ class StatusPageController extends BaseController {
     }
     
     public function update($id) {
+        $this->auth->requireLogin();
+
         if (!\Core\CSRF::validateToken($_POST['csrf_token'] ?? '')) {
             $_SESSION['flash'] = ['type' => 'danger', 'message' => 'Invalid security token'];
             $this->redirect("/status-pages/$id/edit");
@@ -180,19 +184,26 @@ class StatusPageController extends BaseController {
                 $userId
             ]);
             
+            // Only touch associations if the page belongs to this user
+            $owns = $this->db->query("SELECT 1 FROM status_pages WHERE id = ? AND user_id = ?", [$id, $userId])->fetchColumn();
+            if (!$owns) {
+                throw new \Exception('Status page not found');
+            }
+
             // Update monitor associations
             $sql = "DELETE FROM status_page_monitors WHERE status_page_id = ?";
             $this->db->query($sql, [$id]);
             
-            if (!empty($_POST['monitor_ids'])) {
-                $values = array_fill(0, count($_POST['monitor_ids']), "(?, ?)");
+            $monitorIds = $this->ownedMonitorIds((array)($_POST['monitor_ids'] ?? []), (int)$userId);
+            if ($monitorIds) {
+                $values = array_fill(0, count($monitorIds), "(?, ?)");
                 $sql = "INSERT INTO status_page_monitors (status_page_id, monitor_id) VALUES " . 
                        implode(', ', $values);
                 
                 $params = [];
-                foreach ($_POST['monitor_ids'] as $monitorId) {
-                    $params[] = $id;
-                    $params[] = (int)$monitorId;
+                foreach ($monitorIds as $monitorId) {
+                    $params[] = (int)$id;
+                    $params[] = $monitorId;
                 }
                 
                 $this->db->query($sql, $params);
@@ -245,6 +256,12 @@ class StatusPageController extends BaseController {
 
     public function delete($id) {
         $this->auth->requireLogin();
+        if (!\Core\CSRF::validateToken($_POST['csrf_token'] ?? '')) {
+            $_SESSION['flash'] = ['type' => 'danger', 'message' => 'Invalid security token'];
+            $this->redirect('/status-pages');
+            return;
+        }
+
         $userId = $this->auth->getCurrentUser()['id'];
         
         try {
@@ -284,236 +301,127 @@ class StatusPageController extends BaseController {
         $this->redirect('/status-pages');
     }
 
-    public function formatUptime($input, $allowJustNow = true) {
-        // Get timezone
-        $timezone = Config::get('timezone') ?: 'America/Detroit';
-        
-        // First, ensure input is not null to avoid PHP warnings
-        if ($input === null) {
-            return 'unknown';
+    /**
+     * Keep only monitor IDs that belong to the user, so a page can't expose
+     * another account's monitors.
+     */
+    private function ownedMonitorIds(array $ids, int $userId): array {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+        if (!$ids) {
+            return [];
         }
-        
-        // If the input is a timestamp string (but not a numeric string)
-        if (is_string($input) && !is_numeric($input)) {
-            try {
-                // Create DateTime objects with proper timezone
-                $now = new \DateTime('now', new \DateTimeZone($timezone));
-                $uptime = new \DateTime($input, new \DateTimeZone($timezone));
-                
-                // Calculate difference in seconds
-                $diff = $now->getTimestamp() - $uptime->getTimestamp();
-                
-                // Format the seconds duration
-                return $this->formatUptimeSeconds($diff, $allowJustNow);
-            } catch (\Exception $e) {
-                error_log("Date parsing error in formatUptime: " . $e->getMessage());
-                return "Invalid date";
-            }
-        }
-        // If the input is numeric (either integer or numeric string)
-        else if (is_numeric($input)) {
-            $seconds = (int)$input;
-            return $this->formatUptimeSeconds($seconds, $allowJustNow);
-        }
-        
-        return 'unknown duration';
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $sql = "SELECT id FROM monitors WHERE user_id = ? AND id IN ($placeholders)";
+        return array_map('intval', $this->db->query($sql, array_merge([$userId], $ids))->fetchAll(\PDO::FETCH_COLUMN));
     }
-
-    private function formatUptimeSeconds($seconds, $allowJustNow = true) {
-        if ($seconds < 30 && $allowJustNow) {
-            return 'just now';
-        }
-        
-        $minutes = floor($seconds / 60);
-        $hours = floor($minutes / 60);
-        $days = floor($hours / 24);
-        $months = floor($days / 30);
-        $years = floor($months / 12);
-        
-        if ($years > 0) {
-            return $years . ' year' . ($years > 1 ? 's' : '') . ', ' . 
-                ($months % 12) . ' month' . (($months % 12) > 1 ? 's' : '');
-        }
-        if ($months > 0) {
-            return $months . ' month' . ($months > 1 ? 's' : '') . ', ' . 
-                ($days % 30) . ' day' . (($days % 30) > 1 ? 's' : '');
-        }
-        if ($days > 0) {
-            return $days . ' day' . ($days > 1 ? 's' : '') . ', ' . 
-                ($hours % 24) . ' hour' . (($hours % 24) > 1 ? 's' : '');
-        }
-        if ($hours > 0) {
-            return $hours . ' hour' . ($hours > 1 ? 's' : '') . ', ' . 
-                ($minutes % 60) . ' minute' . (($minutes % 60) > 1 ? 's' : '');
-        }
-        if ($minutes > 0) {
-            return $minutes . ' minute' . ($minutes > 1 ? 's' : '');
-        }
-        
-        return $seconds . ' second' . ($seconds > 1 ? 's' : '');
-    }
-
 
     // Public status page view
     public function show($slug) {
-        // Get the configured timezone
-        $timezone = Config::get('timezone') ?: 'America/Detroit';
-        date_default_timezone_set($timezone);
-        
-        $sql = "SELECT sp.*, u.username as owner
-                FROM status_pages sp
-                JOIN users u ON u.id = sp.user_id
-                WHERE sp.slug = ? AND sp.is_public = 1";
-        
-        $page = $this->db->query($sql, [$slug])->fetch();
-        
+        $page = $this->db->query(
+            "SELECT * FROM status_pages WHERE slug = ? AND is_public = 1",
+            [$slug]
+        )->fetch();
+
         if (!$page) {
             $this->error('Status page not found', 404);
         }
-        
-        // Get monitors basic info with their current status
-        $sql = "SELECT m.*, 
-                ms.current_status as current_status,
-                ms.last_check_time as last_checked,
-                ms.status_since,
-                ms.daily_uptime_percentage as todays_uptime
-                FROM monitors m
-                JOIN status_page_monitors spm ON spm.monitor_id = m.id
-                LEFT JOIN monitor_status ms ON m.id = ms.monitor_id
-                WHERE spm.status_page_id = ?
-                ORDER BY m.name ASC";
 
-        $monitors = $this->db->query($sql, [$page['id']])->fetchAll();
+        $monitors = $this->db->query(
+            "SELECT m.id, m.name, m.created_at,
+                    ms.current_status, ms.status_since, ms.stats_date,
+                    ms.daily_uptime_percentage AS todays_uptime
+             FROM status_page_monitors spm
+             JOIN monitors m ON m.id = spm.monitor_id
+             LEFT JOIN monitor_status ms ON ms.monitor_id = m.id
+             WHERE spm.status_page_id = ? AND m.active = 1
+             ORDER BY m.name ASC",
+            [$page['id']]
+        )->fetchAll();
 
-        foreach ($monitors as &$monitor) {
-            // Status since needs to be a valid timestamp
-            if ($monitor['status_since']) {
-                $dateUtc = new \DateTime($monitor['status_since'], new \DateTimeZone('UTC'));
-                $dateUtc->setTimezone(new \DateTimeZone($timezone));
-                $monitor['status_since'] = $dateUtc->format('Y-m-d H:i:s');
-            } else {
-                // If status_since is null, use created_at
-                $dateUtc = new \DateTime($monitor['created_at'], new \DateTimeZone('UTC'));
-                $dateUtc->setTimezone(new \DateTimeZone($timezone));
-                $monitor['status_since'] = $dateUtc->format('Y-m-d H:i:s');
-            }
-            
-            $monitor['up_since'] = $monitor['current_status'] ? $monitor['status_since'] : null;
-            $monitor['down_since'] = $monitor['current_status'] ? null : $monitor['status_since'];
+        // 90 local calendar days ending today, in the app timezone.
+        $today = Time::today();
+        $todayDt = new \DateTimeImmutable($today);
+        $dates = [];
+        for ($i = 89; $i >= 0; $i--) {
+            $dates[] = $todayDt->modify("-{$i} days")->format('Y-m-d');
         }
-        unset($monitor);
-        
-        // Get daily status for each monitor - much simpler now!
+
+        // One query for every monitor's history instead of one per monitor.
+        $history = [];
+        $rows = $this->db->query(
+            "SELECT du.monitor_id, du.date, du.uptime_percentage
+             FROM daily_uptime du
+             JOIN status_page_monitors spm ON spm.monitor_id = du.monitor_id
+             WHERE spm.status_page_id = ? AND du.date >= ? AND du.date < ?",
+            [$page['id'], $dates[0], $today]
+        );
+        foreach ($rows as $row) {
+            $history[$row['monitor_id']][$row['date']] = (float)$row['uptime_percentage'];
+        }
+
         foreach ($monitors as &$monitor) {
-            // Get past 90 days of uptime data
-            $sql = "WITH RECURSIVE date_series AS (
-                        SELECT CURDATE() - INTERVAL 89 DAY as date
-                        UNION ALL
-                        SELECT date + INTERVAL 1 DAY FROM date_series WHERE date < CURDATE()
-                    )
-                    SELECT 
-                        ds.date,
-                        CASE 
-                            WHEN ds.date < ? THEN NULL -- Before monitor creation
-                            WHEN ds.date = CURDATE() THEN ms.daily_uptime_percentage
-                            ELSE COALESCE(du.uptime_percentage, 100) 
-                        END as uptime
-                    FROM date_series ds
-                    LEFT JOIN daily_uptime du ON ds.date = du.date AND du.monitor_id = ?
-                    LEFT JOIN monitor_status ms ON ds.date = CURDATE() AND ms.monitor_id = ?
-                    ORDER BY ds.date ASC";
-            
-            $monitor['daily_status'] = $this->db->query($sql, [
-                substr($monitor['created_at'], 0, 10),
-                $monitor['id'], 
-                $monitor['id']
-            ])->fetchAll();
-            
-            // Calculate overall uptime percentage (average of daily percentages)
-            $totalUptime = 0;
+            $createdDate = Time::localDate($monitor['created_at']);
+            // Counters belong to today unless the service hasn't rolled them over yet.
+            $countersAreToday = $monitor['todays_uptime'] !== null
+                && ($monitor['stats_date'] === null || $monitor['stats_date'] === $today);
+
+            $series = [];
+            $sum = 0.0;
             $days = 0;
-            
-            foreach ($monitor['daily_status'] as $day) {
-                // Only include days after monitor creation
-                if (isset($day['uptime']) && $day['date'] >= substr($monitor['created_at'], 0, 10)) {
-                    $totalUptime += $day['uptime'];
+            foreach ($dates as $date) {
+                if ($createdDate !== null && $date < $createdDate) {
+                    $series[] = ['date' => $date, 'uptime' => null, 'state' => 'before'];
+                    continue;
+                }
+                if ($date === $today) {
+                    $uptime = $countersAreToday ? (float)$monitor['todays_uptime'] : null;
+                } else {
+                    $uptime = $history[$monitor['id']][$date] ?? null;
+                }
+                $series[] = ['date' => $date, 'uptime' => $uptime, 'state' => $uptime === null ? 'nodata' : 'ok'];
+                if ($uptime !== null) {
+                    $sum += $uptime;
                     $days++;
                 }
             }
-            
-            $monitor['total_uptime'] = $days > 0 ? $totalUptime / $days : 100;
+
+            $monitor['daily_status'] = $series;
+            $monitor['total_uptime'] = $days > 0 ? $sum / $days : 100;
+            // Fall back to creation time if the monitor has never changed state.
+            $monitor['status_since'] = $monitor['status_since'] ?: $monitor['created_at'];
         }
         unset($monitor);
-        
-        // Get incident history
-        $sql = "SELECT 
-                m.name as monitor_name,
-                mi.started_at,
-                mi.ended_at,
-                mi.error_message,
-                CASE
-                    WHEN mi.ended_at IS NULL THEN TIMESTAMPDIFF(SECOND, mi.started_at, NOW())
-                    ELSE mi.duration_seconds
-                END as duration_seconds
-                FROM monitor_incidents mi
-                JOIN monitors m ON m.id = mi.monitor_id
-                JOIN status_page_monitors spm ON spm.monitor_id = m.id
-                WHERE spm.status_page_id = ?
-                AND mi.started_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
-                ORDER BY mi.started_at DESC
-                LIMIT 30";
 
-        $incidents = $this->db->query($sql, [$page['id']])->fetchAll();
+        $incidents = $this->db->query(
+            "SELECT m.name AS monitor_name, mi.started_at, mi.ended_at, mi.error_message, mi.duration_seconds
+             FROM monitor_incidents mi
+             JOIN status_page_monitors spm ON spm.monitor_id = mi.monitor_id
+             JOIN monitors m ON m.id = mi.monitor_id
+             WHERE spm.status_page_id = ?
+               AND mi.started_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY
+             ORDER BY mi.started_at DESC
+             LIMIT 30",
+            [$page['id']]
+        )->fetchAll();
 
-        // Convert incident timestamps to the configured timezone
         foreach ($incidents as &$incident) {
-            if ($incident['started_at']) {
-                $dateUtc = new \DateTime($incident['started_at'], new \DateTimeZone('UTC'));
-                $dateUtc->setTimezone(new \DateTimeZone($timezone));
-                $incident['started_at'] = $dateUtc->format('Y-m-d H:i:s');
-            }
-
-            if ($incident['ended_at']) {
-                $dateUtc = new \DateTime($incident['ended_at'], new \DateTimeZone('UTC'));
-                $dateUtc->setTimezone(new \DateTimeZone($timezone));
-                $incident['ended_at'] = $dateUtc->format('Y-m-d H:i:s');
-            }
-
-            // Recalculate duration for ongoing incidents
-            if (!$incident['ended_at']) {
-                $start = new \DateTime($incident['started_at'], new \DateTimeZone($timezone));
-                $now = new \DateTime('now', new \DateTimeZone($timezone));
-                $incident['duration_seconds'] = $now->getTimestamp() - $start->getTimestamp();
-            }
+            $incident['duration_seconds'] = $incident['ended_at']
+                ? (int)$incident['duration_seconds']
+                : Time::secondsSince($incident['started_at']);
         }
         unset($incident);
-        
-        // Calculate system status - simplified with the new schema
-        $allUp = true;
-        $allDown = true;
-        
+
+        $upCount = 0;
         foreach ($monitors as $monitor) {
             if ($monitor['current_status']) {
-                $allDown = false;
-            } else {
-                $allUp = false;
+                $upCount++;
             }
         }
-        
-        $partialOutage = !$allUp && !$allDown;
-        
-        // Extract data for the view
-        extract([
-            'page' => $page,
-            'monitors' => $monitors,
-            'incidents' => $incidents,
-            'allUp' => $allUp,
-            'partialOutage' => $partialOutage,
-            'formatUptime' => [$this, 'formatUptime'],
-            'pageTitle' => htmlspecialchars($page['name']) . ' - Status Page'
-        ]);
-        
-        // Include the custom view for status pages
+        $allUp = $upCount === count($monitors);
+        $partialOutage = !$allUp && $upCount > 0;
+
+        $pageTitle = $page['name'] . ' - Status Page';
+
         require __DIR__ . '/../Views/status-pages/public.php';
     }
 }
