@@ -4,6 +4,7 @@ $navItems = [
     ['href' => '/', 'label' => 'Dashboard', 'icon' => 'dashboard', 'match' => '#^/$#'],
     ['href' => '/monitors', 'label' => 'Monitors', 'icon' => 'monitor', 'match' => '#^/monitors#'],
     ['href' => '/status-pages', 'label' => 'Status Pages', 'icon' => 'broadcast', 'match' => '#^/status-pages#'],
+    ['href' => $auth->isAdmin() ? '/settings/alerts' : '/account', 'label' => 'Settings', 'icon' => 'settings', 'match' => '#^/(settings|account)#'],
 ];
 $down = $navSummary['down'] ?? 0;
 $total = $navSummary['total'] ?? 0;
@@ -72,8 +73,10 @@ unset($_SESSION['flash']);
         </div>
 
         <div class="sidebar-user">
-            <span class="avatar"><?= e(substr($currentUser['username'] ?? '?', 0, 1)) ?></span>
-            <span class="who"><?= e($currentUser['username'] ?? '') ?></span>
+            <a href="/account" class="who-link" data-tip="Your account">
+                <span class="avatar"><?= e(strtoupper(substr($currentUser['username'] ?? '?', 0, 1))) ?></span>
+                <span class="who"><?= e($currentUser['username'] ?? '') ?></span>
+            </a>
             <button class="btn btn--ghost btn--icon" data-theme-toggle data-mode="auto" aria-label="Theme: auto" data-tip="Theme: auto" data-tip-sub="Follows your system">
                 <?= icon('contrast', 'icon icon-auto') ?><?= icon('sun', 'icon icon-light') ?><?= icon('moon', 'icon icon-dark') ?>
             </button>

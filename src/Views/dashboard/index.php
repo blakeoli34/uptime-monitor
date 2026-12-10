@@ -33,7 +33,7 @@ $firstName = $currentUser['username'] ?? '';
         <span class="eyebrow"><?= e($greeting) ?>, <?= e($firstName) ?></span>
         <?php if ($down === 0): ?>
             <h2 style="margin-top:10px">Everything is up and running smoothly.</h2>
-            <p>All <?= $total ?> monitors passed their latest checks. We’ll ping your webhooks the moment that changes.</p>
+            <p>All <?= $total ?> monitors passed their latest checks. We’ll alert you the moment that changes.</p>
         <?php else: ?>
             <h2 style="margin-top:10px"><?= $down ?> monitor<?= $down === 1 ? ' is' : 's are' ?> down right now.</h2>
             <p>

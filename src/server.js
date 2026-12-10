@@ -96,6 +96,52 @@ app.post('/api/monitors/stop', (req, res) => {
     res.json({ status: 'success', message: 'Monitor stopped successfully' });
 });
 
+app.post('/api/monitors/:id/check', async (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ status: 'error', message: 'Invalid monitor ID' });
+    try {
+        const result = await monitor.checkNow(id);
+        res.json({
+            status: 'success',
+            data: {
+                up: result.up,
+                response_time: result.responseTime,
+                error: result.error || null,
+                note: result.note || null,
+                recorded: result.recorded,
+                ssl_expires_at: result.cert && result.cert.validTo ? result.cert.validTo.toISOString() : null
+            }
+        });
+    } catch (error) {
+        res.status(error.message === 'Monitor not found' ? 404 : 409).json({ status: 'error', message: error.message });
+    }
+});
+
+app.post('/api/alerts/test', async (req, res) => {
+    const id = parseId(req.body && req.body.channelId);
+    if (!id) return res.status(400).json({ status: 'error', message: 'Channel ID is required' });
+    try {
+        monitor.settings.invalidate();
+        const result = await monitor.notifier.testChannel(id);
+        res.json({ status: result.ok ? 'success' : 'error', message: result.ok ? 'Test alert sent' : result.error });
+    } catch (error) {
+        res.status(500).json({ status: 'error', message: error.message });
+    }
+});
+
+app.post('/api/alerts/test-email', async (req, res) => {
+    const to = req.body && typeof req.body.to === 'string' ? req.body.to.trim() : '';
+    if (!/^[^\s@]+@[^\s@]+$/.test(to)) return res.status(400).json({ status: 'error', message: 'A valid address is required' });
+    monitor.settings.invalidate();
+    const result = await monitor.notifier.testEmail(to);
+    res.json({ status: result.ok ? 'success' : 'error', message: result.ok ? `Test email sent to ${to}` : result.error });
+});
+
+app.post('/api/settings/reload', (req, res) => {
+    monitor.settings.invalidate();
+    res.json({ status: 'success' });
+});
+
 app.get('/api/health', (req, res) => {
     res.json({ status: 'healthy', environment: config.app.env, monitors: monitor.size });
 });

@@ -2,13 +2,29 @@
 use Core\Time;
 
 $total = count($monitors);
-$downList = array_values(array_filter($monitors, fn($m) => !$m['current_status']));
+$downList = array_values(array_filter($monitors, fn($m) => !$m['current_status'] && !$m['maintenance']));
+$maintCount = count(array_filter($monitors, fn($m) => $m['maintenance']));
+$openNotices = array_values(array_filter($notices, fn($n) => $n['resolved_at'] === null));
+$resolvedNotices = array_values(array_filter($notices, fn($n) => $n['resolved_at'] !== null));
+$upcoming = array_values(array_filter($maintenance, fn($w) => !(int)$w['is_active']));
+$activeMaint = array_values(array_filter($maintenance, fn($w) => (int)$w['is_active']));
+$fmtWindow = function (array $w): string {
+    $start = Time::fromDb($w['starts_at'])->setTimezone(Time::tz());
+    $end = Time::fromDb($w['ends_at'])->setTimezone(Time::tz());
+    $sameDay = $start->format('Y-m-d') === $end->format('Y-m-d');
+    return $start->format('M j, g:ia') . ' – ' . $end->format($sameDay ? 'g:ia T' : 'M j, g:ia T');
+};
+$sevIcon = ['info' => 'info', 'minor' => 'alert', 'major' => 'alert'];
 $downCount = count($downList);
 $tone = $allUp ? '' : ($partialOutage ? 'is-warn' : 'is-down');
 $overall = $total ? array_sum(array_column($monitors, 'total_uptime')) / $total : 100;
 $openIncidents = count(array_filter($incidents, fn($i) => empty($i['ended_at'])));
 
-if ($allUp) {
+if ($allUp && $maintCount > 0) {
+    $headline = 'Scheduled maintenance';
+    $lead = 'Planned work is underway on ' . implode(', ', array_map(fn($m) => $m['name'], array_slice(array_values(array_filter($monitors, fn($m) => $m['maintenance'])), 0, 3)))
+        . ($maintCount > 3 ? ' and ' . ($maintCount - 3) . ' more' : '') . '. Everything else is running normally.';
+} elseif ($allUp) {
     $headline = 'All systems operational';
     $lead = 'Every service is up and responding normally.';
 } elseif ($partialOutage) {
@@ -86,6 +102,39 @@ $appName = \Core\Config::get('app.name') ?: 'Uptime';
             <p class="sp-desc" data-reveal style="--d:1"><?= e($page['description']) ?></p>
         <?php endif; ?>
 
+        <?php if ($openNotices || $activeMaint || $upcoming || $resolvedNotices): ?>
+            <div class="sp-notices" data-reveal style="--d:1">
+                <?php foreach ($openNotices as $n): ?>
+                    <article class="sp-notice is-<?= e($n['severity']) ?>">
+                        <span class="ic"><?= icon($sevIcon[$n['severity']] ?? 'info', 'icon-sm') ?></span>
+                        <div>
+                            <h3><?= e($n['title']) ?></h3>
+                            <?php if ($n['body']): ?><p><?= nl2br(e($n['body'])) ?></p><?php endif; ?>
+                            <small><?= e($n['monitor_name']) ?> · posted <?= Time::format($n['created_at'], 'M j, g:ia T') ?><?= $n['updated_at'] ? ' · updated ' . Time::format($n['updated_at'], 'g:ia') : '' ?></small>
+                        </div>
+                    </article>
+                <?php endforeach; ?>
+                <?php foreach (array_merge($activeMaint, $upcoming) as $w): $now = (int)$w['is_active'] === 1; ?>
+                    <article class="sp-notice is-maint">
+                        <span class="ic"><?= icon($now ? 'wrench' : 'calendar', 'icon-sm') ?></span>
+                        <div>
+                            <h3><?= $now ? 'Maintenance in progress' : 'Scheduled maintenance' ?>: <?= e($w['title']) ?></h3>
+                            <p><?= e($w['monitor_name']) ?> · <?= e($fmtWindow($w)) ?></p>
+                        </div>
+                    </article>
+                <?php endforeach; ?>
+                <?php foreach ($resolvedNotices as $n): ?>
+                    <article class="sp-notice is-resolved">
+                        <span class="ic"><?= icon('check', 'icon-sm') ?></span>
+                        <div>
+                            <h3><?= e($n['title']) ?></h3>
+                            <small><?= e($n['monitor_name']) ?> · resolved <?= Time::format($n['resolved_at'], 'M j, g:ia T') ?></small>
+                        </div>
+                    </article>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+
         <section class="sp-section">
             <div class="sp-section-head" data-reveal style="--d:1">
                 <h2>Services</h2>
@@ -95,15 +144,20 @@ $appName = \Core\Config::get('app.name') ?: 'Uptime';
             <div class="card sp-monitors" data-reveal style="--d:2">
                 <?php foreach ($monitors as $monitor):
                     $isUp = (bool)$monitor['current_status'];
+                    $isMaint = (bool)$monitor['maintenance'];
                     $uptime = (float)$monitor['total_uptime'];
                     $tracked = count(array_filter($monitor['daily_status'], fn($d) => $d['state'] !== 'before'));
                 ?>
                 <div class="sp-row">
                     <div class="sp-row-head">
-                        <span class="dot dot--lg <?= $isUp ? '' : 'dot--down' ?>"></span>
+                        <span class="dot dot--lg <?= $isMaint ? 'dot--warn' : ($isUp ? '' : 'dot--down') ?>"></span>
                         <div class="title">
                             <h3><?= e($monitor['name']) ?></h3>
-                            <p class="since"><?= $isUp ? 'Operational' : 'Down' ?> · for <?= Time::since($monitor['status_since']) ?></p>
+                            <?php if ($isMaint): ?>
+                                <p class="since">Under maintenance · until <?= Time::format($monitor['maintenance']['ends_at'], 'g:ia T') ?></p>
+                            <?php else: ?>
+                                <p class="since"><?= $isUp ? 'Operational' : 'Down' ?> · for <?= Time::since($monitor['status_since']) ?></p>
+                            <?php endif; ?>
                         </div>
                         <div class="uptime">
                             <strong class="pct--<?= uptime_tone($uptime) ?>"><?= number_format($uptime, 2) ?>%</strong>
@@ -121,6 +175,9 @@ $appName = \Core\Config::get('app.name') ?: 'Uptime';
                         <span><span class="full">90 days ago</span><span class="short">45 days ago</span></span>
                         <span>Today</span>
                     </div>
+                    <?php if ($monitor['notice']): ?>
+                        <p class="row-note"><?= icon('megaphone', 'icon-sm') ?> <?= e($monitor['notice']['title']) ?></p>
+                    <?php endif; ?>
                 </div>
                 <?php endforeach; ?>
             </div>

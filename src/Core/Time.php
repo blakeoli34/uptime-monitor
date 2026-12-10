@@ -121,4 +121,29 @@ class Time {
     public static function since(?string $utcValue, bool $allowJustNow = true): string {
         return self::duration(self::secondsSince($utcValue), $allowJustNow);
     }
+
+    /** Parse a datetime-local form value (app timezone) into a UTC DB string. */
+    public static function parseLocal(?string $value): ?string {
+        $value = trim((string)$value);
+        if ($value === '') {
+            return null;
+        }
+        foreach (['Y-m-d\\TH:i', 'Y-m-d\\TH:i:s', 'Y-m-d H:i', 'Y-m-d H:i:s'] as $format) {
+            $dt = \DateTimeImmutable::createFromFormat('!' . $format, $value, self::tz());
+            if ($dt !== false) {
+                return $dt->setTimezone(self::utc())->format('Y-m-d H:i:s');
+            }
+        }
+        return null;
+    }
+
+    /** A UTC DB timestamp as a datetime-local input value in the app timezone. */
+    public static function toLocalInput(?string $utcValue): string {
+        return self::format($utcValue, 'Y-m-d\\TH:i');
+    }
+
+    /** Short timezone label, e.g. "EST". */
+    public static function tzLabel(): string {
+        return (new \DateTimeImmutable('now', self::tz()))->format('T');
+    }
 }

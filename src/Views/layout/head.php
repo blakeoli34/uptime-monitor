@@ -15,3 +15,6 @@ $fullTitle = isset($pageTitle) && $pageTitle !== '' ? $pageTitle . ' · ' . $app
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
     <link rel="stylesheet" href="<?= asset('assets/app.css') ?>">
+<?php if (!empty($_SESSION['user_id'])): ?>
+    <meta name="csrf-token" content="<?= e(\Core\CSRF::generateToken()) ?>">
+<?php endif; ?>

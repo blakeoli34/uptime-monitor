@@ -1,3 +1,54 @@
+# Deploying the 2026-12-10 alerts + workspace update
+
+Run on `js-software` from `/var/www/uptimemonitor`. Expect about a minute of no checks.
+
+```bash
+cd /var/www/uptimemonitor
+set -a; . ./.env; set +a
+
+# 1. Back up the database (this migration drops monitor_logs and the old webhook column)
+mysqldump --single-transaction --no-tablespaces -u"$DB_USER" -p"$DB_PASS" "$DB_NAME" | gzip > ~/uptimemonitor-$(date +%F).sql.gz
+
+# 2. Stop the checker
+pm2 stop uptime
+
+# 3. Pull the code and install the new dependency (nodemailer)
+git pull origin master
+npm install --omit=dev
+
+# 4. Migrate
+mysql -u"$DB_USER" -p"$DB_PASS" "$DB_NAME" < migrations/2026-12-10-alerts-and-workspace.sql
+
+# 5. Remove the old untracked config file (it held DB credentials and is no longer used)
+rm -f config.js
+
+# 6. Start the checker again
+pm2 restart uptime --update-env
+pm2 logs uptime --lines 20 --nostream
+```
+
+What the migration does:
+
+- Each distinct webhook URL becomes an alert channel (Settings → Alerts) using the
+  Slack/Mattermost payload the old code sent. The most-used one is the default for new monitors.
+- Existing users become admins; new users default to members.
+- `search_string` becomes `keyword`; `webhook_url`, `last_check_status` and `monitor_logs` are dropped.
+- Existing API keys (there were none) are cleared; keys are now stored hashed.
+
+Email alerts need SMTP details in Settings → Email before email channels can send.
+
+## Rollback
+
+```bash
+pm2 stop uptime
+git checkout 0bde6c8
+gunzip < ~/uptimemonitor-YYYY-MM-DD.sql.gz | mysql -u"$DB_USER" -p"$DB_PASS" "$DB_NAME"
+npm install --omit=dev
+pm2 restart uptime
+```
+
+---
+
 # Deploying the 2026-12-09 timezone + performance update
 
 Run on `js-software` from `/var/www/uptimemonitor`. Expect about a minute of no checks.

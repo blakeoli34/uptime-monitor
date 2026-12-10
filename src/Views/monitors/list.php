@@ -49,13 +49,14 @@ $intervalLabel = function ($s) {
         <?php foreach ($monitors as $i => $monitor):
             $known = $monitor['current_status'] !== null;
             $isUp = (bool)$monitor['current_status'];
-            $statusKey = !$monitor['active'] ? 'paused' : (!$known ? 'pending' : ($isUp ? 'up' : 'down'));
+            $inMaint = $monitor['active'] && $monitor['in_maintenance'];
+            $statusKey = !$monitor['active'] ? 'paused' : ($inMaint ? 'up' : (!$known ? 'pending' : ($isUp ? 'up' : 'down')));
             $known = $known && $monitor['active']; // paused monitors show no live state
             $since = $monitor['status_since'] ?: $monitor['created_at'];
             $isHttp = $monitor['type'] === 'http';
             $display = $monitor['type'] === 'tcp' ? $monitor['url'] . ':' . $monitor['port'] : $monitor['url'];
         ?>
-        <article class="card card--interactive m-card <?= $known && !$isUp ? 'is-down' : '' ?>"
+        <article class="card card--interactive m-card <?= $inMaint ? 'is-maint' : ($known && !$isUp ? 'is-down' : '') ?>"
                  data-status="<?= $statusKey ?>"
                  data-search="<?= e(mb_strtolower($monitor['name'] . ' ' . $display)) ?>"
                  data-reveal style="--d: <?= min($i, 10) ?>">
@@ -64,7 +65,7 @@ $intervalLabel = function ($s) {
                     <span class="dot dot--lg <?= !$known ? 'dot--none' : ($isUp ? '' : 'dot--down') ?>"></span>
                 </span>
                 <div class="m-title">
-                    <h3><?= e($monitor['name']) ?></h3>
+                    <h3><a href="/monitors/<?= (int)$monitor['id'] ?>" class="m-link"><?= e($monitor['name']) ?></a></h3>
                     <?php if ($isHttp): ?>
                         <a class="m-url" href="<?= e($monitor['url']) ?>" target="_blank" rel="noopener"><span><?= e(preg_replace('#^https?://#', '', $display)) ?></span><?= icon('external', 'icon-sm') ?></a>
                     <?php else: ?>
@@ -74,6 +75,7 @@ $intervalLabel = function ($s) {
                 <div class="menu-wrap">
                     <button class="btn btn--ghost btn--icon" data-menu-toggle aria-haspopup="true" aria-expanded="false" aria-label="Actions for <?= e($monitor['name']) ?>"><?= icon('dots') ?></button>
                     <div class="menu" role="menu">
+                        <a href="/monitors/<?= (int)$monitor['id'] ?>" role="menuitem"><?= icon('monitor', 'icon-sm') ?> View details</a>
                         <a href="/monitors/<?= (int)$monitor['id'] ?>/edit" role="menuitem"><?= icon('edit', 'icon-sm') ?> Edit monitor</a>
                         <?php if ($isHttp): ?>
                             <a href="<?= e($monitor['url']) ?>" target="_blank" rel="noopener" role="menuitem"><?= icon('external', 'icon-sm') ?> Open site</a>
@@ -89,6 +91,8 @@ $intervalLabel = function ($s) {
             <div>
                 <?php if (!$monitor['active']): ?>
                     <span class="pill"><span class="dot dot--none"></span>Paused</span>
+                <?php elseif ($inMaint): ?>
+                    <span class="pill pill--warn"><span class="dot dot--warn"></span>Under maintenance</span>
                 <?php elseif (!$known): ?>
                     <span class="pill"><span class="dot dot--none"></span>Waiting for first check</span>
                 <?php elseif ($isUp): ?>
@@ -130,7 +134,7 @@ $intervalLabel = function ($s) {
             <div class="m-foot">
                 <span class="chip"><?= icon($typeIcon[$monitor['type']] ?? 'globe', 'icon-sm') ?> <?= strtoupper(e($monitor['type'])) ?></span>
                 <span>
-                    <?php if (!empty($monitor['webhook_url'])): ?><span data-tip="Webhook alerts on" style="display:inline-flex;vertical-align:middle;margin-right:8px"><?= icon('webhook', 'icon-sm') ?></span><?php endif; ?>
+                    <?php if ((int)$monitor['channel_count'] > 0): ?><span data-tip="Alerts on" data-tip-sub="<?= (int)$monitor['channel_count'] ?> channel<?= (int)$monitor['channel_count'] === 1 ? '' : 's' ?>" style="display:inline-flex;vertical-align:middle;margin-right:8px"><?= icon('webhook', 'icon-sm') ?></span><?php endif; ?>
                     <?= $monitor['last_checked'] ? 'Checked ' . Time::since($monitor['last_checked']) . ($monitor['last_checked'] && Time::secondsSince($monitor['last_checked']) >= 30 ? ' ago' : '') : 'Never checked' ?>
                 </span>
             </div>

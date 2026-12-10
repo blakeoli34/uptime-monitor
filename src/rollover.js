@@ -90,6 +90,11 @@ async function rolloverAll(pool, logger) {
         'DELETE FROM daily_uptime WHERE date < ? - INTERVAL ? DAY',
         [today, config.monitor.dailyRetentionDays]
     );
+    await pool.execute(
+        'DELETE FROM monitor_hourly WHERE hour < UTC_TIMESTAMP() - INTERVAL ? DAY',
+        [config.monitor.dailyRetentionDays]
+    );
+    await pool.execute('DELETE FROM maintenance_windows WHERE ends_at < UTC_TIMESTAMP() - INTERVAL 180 DAY');
 
     if (rolled > 0) {
         logger.info(`Rolled over daily uptime for ${rolled} monitor(s)`);

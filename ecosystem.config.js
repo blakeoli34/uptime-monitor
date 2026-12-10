@@ -1,6 +1,6 @@
 module.exports = {
     apps: [{
-      name: 'uptime-monitor',
+      name: 'uptime',
       script: 'src/server.js',
       watch: false,
       instances: 1,

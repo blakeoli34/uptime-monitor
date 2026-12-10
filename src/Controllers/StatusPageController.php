@@ -15,19 +15,16 @@ class StatusPageController extends BaseController {
 
     public function index() {
         $this->auth->requireLogin();
-        $userId = $this->auth->getCurrentUser()['id'];
-        
         $sql = "SELECT sp.*,
                     COUNT(spm.monitor_id) AS monitor_count,
                     SUM(CASE WHEN ms.current_status = 0 THEN 1 ELSE 0 END) AS down_count
                 FROM status_pages sp
                 LEFT JOIN status_page_monitors spm ON spm.status_page_id = sp.id
                 LEFT JOIN monitor_status ms ON ms.monitor_id = spm.monitor_id
-                WHERE sp.user_id = ?
                 GROUP BY sp.id
                 ORDER BY sp.name ASC";
 
-        $pages = $this->db->query($sql, [$userId])->fetchAll();
+        $pages = $this->db->query($sql)->fetchAll();
 
         $this->view('status-pages/list', ['pages' => $pages, 'pageTitle' => 'Status pages']);
     }
@@ -35,10 +32,7 @@ class StatusPageController extends BaseController {
     public function create() {
         $this->auth->requireLogin();
         
-        // Get user's monitors for selection
-        $userId = $this->auth->getCurrentUser()['id'];
-        $sql = "SELECT id, name FROM monitors WHERE user_id = ? ORDER BY name ASC";
-        $monitors = $this->db->query($sql, [$userId])->fetchAll();
+        $monitors = $this->db->query("SELECT id, name FROM monitors ORDER BY name ASC")->fetchAll();
         
         $this->view('status-pages/edit', [
             'page' => null,
@@ -104,7 +98,7 @@ class StatusPageController extends BaseController {
             $pageId = $this->db->getConnection()->lastInsertId();
             
             // Handle monitor associations
-            $monitorIds = $this->ownedMonitorIds((array)($_POST['monitor_ids'] ?? []), (int)$userId);
+            $monitorIds = $this->existingMonitorIds((array)($_POST['monitor_ids'] ?? []));
             if ($monitorIds) {
                 $values = array_fill(0, count($monitorIds), "(?, ?)");
                 $sql = "INSERT INTO status_page_monitors (status_page_id, monitor_id) VALUES " . 
@@ -170,14 +164,13 @@ class StatusPageController extends BaseController {
             'custom_domain' => 'string'
         ]);
 
-        $userId = $this->auth->getCurrentUser()['id'];
     
         try {
             $this->db->getConnection()->beginTransaction();
             
             $sql = "UPDATE status_pages 
                     SET name = ?, slug = ?, description = ?, is_public = ?, custom_domain = ?
-                    WHERE id = ? AND user_id = ?";
+                    WHERE id = ?";
 
             $this->db->query($sql, [
                 $data['name'],
@@ -185,12 +178,10 @@ class StatusPageController extends BaseController {
                 $data['description'] ?? null,
                 isset($_POST['is_public']) ? 1 : 0,
                 $data['custom_domain'] ?? null,
-                $id,
-                $userId
+                $id
             ]);
-            
-            // Only touch associations if the page belongs to this user
-            $owns = $this->db->query("SELECT 1 FROM status_pages WHERE id = ? AND user_id = ?", [$id, $userId])->fetchColumn();
+
+            $owns = $this->db->query("SELECT 1 FROM status_pages WHERE id = ?", [$id])->fetchColumn();
             if (!$owns) {
                 throw new \Exception('Status page not found');
             }
@@ -199,7 +190,7 @@ class StatusPageController extends BaseController {
             $sql = "DELETE FROM status_page_monitors WHERE status_page_id = ?";
             $this->db->query($sql, [$id]);
             
-            $monitorIds = $this->ownedMonitorIds((array)($_POST['monitor_ids'] ?? []), (int)$userId);
+            $monitorIds = $this->existingMonitorIds((array)($_POST['monitor_ids'] ?? []));
             if ($monitorIds) {
                 $values = array_fill(0, count($monitorIds), "(?, ?)");
                 $sql = "INSERT INTO status_page_monitors (status_page_id, monitor_id) VALUES " . 
@@ -231,19 +222,13 @@ class StatusPageController extends BaseController {
 
     public function edit($id) {
         $this->auth->requireLogin();
-        $userId = $this->auth->getCurrentUser()['id'];
-        
-        // Get status page
-        $sql = "SELECT * FROM status_pages WHERE id = ? AND user_id = ?";
-        $page = $this->db->query($sql, [$id, $userId])->fetch();
+        $page = $this->db->query("SELECT * FROM status_pages WHERE id = ?", [$id])->fetch();
         
         if (!$page) {
             $this->error('Status page not found', 404);
         }
         
-        // Get all user's monitors
-        $sql = "SELECT id, name FROM monitors WHERE user_id = ? ORDER BY name ASC";
-        $monitors = $this->db->query($sql, [$userId])->fetchAll();
+        $monitors = $this->db->query("SELECT id, name FROM monitors ORDER BY name ASC")->fetchAll();
         
         // Get selected monitors
         $sql = "SELECT monitor_id FROM status_page_monitors WHERE status_page_id = ?";
@@ -267,7 +252,6 @@ class StatusPageController extends BaseController {
             return;
         }
 
-        $userId = $this->auth->getCurrentUser()['id'];
         
         try {
             $this->db->getConnection()->beginTransaction();
@@ -275,12 +259,11 @@ class StatusPageController extends BaseController {
             // Delete monitor associations
             $sql = "DELETE spm FROM status_page_monitors spm
                     JOIN status_pages sp ON sp.id = spm.status_page_id
-                    WHERE sp.id = ? AND sp.user_id = ?";
-            $this->db->query($sql, [$id, $userId]);
+                    WHERE sp.id = ?";
+            $this->db->query($sql, [$id]);
             
             // Delete status page
-            $sql = "DELETE FROM status_pages WHERE id = ? AND user_id = ?";
-            $result = $this->db->query($sql, [$id, $userId]);
+            $result = $this->db->query("DELETE FROM status_pages WHERE id = ?", [$id]);
             
             $this->db->getConnection()->commit();
             
@@ -306,18 +289,15 @@ class StatusPageController extends BaseController {
         $this->redirect('/status-pages');
     }
 
-    /**
-     * Keep only monitor IDs that belong to the user, so a page can't expose
-     * another account's monitors.
-     */
-    private function ownedMonitorIds(array $ids, int $userId): array {
+    /** Keep only IDs of monitors that exist. */
+    private function existingMonitorIds(array $ids): array {
         $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
         if (!$ids) {
             return [];
         }
         $placeholders = implode(',', array_fill(0, count($ids), '?'));
-        $sql = "SELECT id FROM monitors WHERE user_id = ? AND id IN ($placeholders)";
-        return array_map('intval', $this->db->query($sql, array_merge([$userId], $ids))->fetchAll(\PDO::FETCH_COLUMN));
+        $sql = "SELECT id FROM monitors WHERE id IN ($placeholders)";
+        return array_map('intval', $this->db->query($sql, $ids)->fetchAll(\PDO::FETCH_COLUMN));
     }
 
     // Public status page view
@@ -416,9 +396,53 @@ class StatusPageController extends BaseController {
         }
         unset($incident);
 
+        // Maintenance (active now, or starting within a week) and public notices.
+        $ids = array_map(fn($m) => (int)$m['id'], $monitors);
+        $maintenance = [];
+        $notices = [];
+        if ($ids) {
+            $in = implode(',', array_fill(0, count($ids), '?'));
+            $maintenance = $this->db->query(
+                "SELECT mw.id, mw.monitor_id, mw.title, mw.starts_at, mw.ends_at, m.name AS monitor_name,
+                        (mw.starts_at <= UTC_TIMESTAMP()) AS is_active
+                 FROM maintenance_windows mw JOIN monitors m ON m.id = mw.monitor_id
+                 WHERE mw.monitor_id IN ($in) AND mw.ends_at > UTC_TIMESTAMP()
+                   AND mw.starts_at < UTC_TIMESTAMP() + INTERVAL 7 DAY
+                 ORDER BY mw.starts_at ASC",
+                $ids
+            )->fetchAll();
+            $notices = $this->db->query(
+                "SELECT n.id, n.monitor_id, n.severity, n.title, n.body, n.created_at, n.updated_at, n.resolved_at,
+                        m.name AS monitor_name
+                 FROM monitor_notices n JOIN monitors m ON m.id = n.monitor_id
+                 WHERE n.monitor_id IN ($in)
+                   AND (n.resolved_at IS NULL OR n.resolved_at > UTC_TIMESTAMP() - INTERVAL 3 DAY)
+                 ORDER BY (n.resolved_at IS NULL) DESC, FIELD(n.severity, 'major', 'minor', 'info'), n.created_at DESC",
+                $ids
+            )->fetchAll();
+        }
+        $inMaintenance = [];
+        foreach ($maintenance as $w) {
+            if ((int)$w['is_active'] === 1) {
+                $inMaintenance[(int)$w['monitor_id']] = $w;
+            }
+        }
+        $openNotice = [];
+        foreach ($notices as $n) {
+            if ($n['resolved_at'] === null && !isset($openNotice[(int)$n['monitor_id']])) {
+                $openNotice[(int)$n['monitor_id']] = $n;
+            }
+        }
+        foreach ($monitors as &$monitor) {
+            $monitor['maintenance'] = $inMaintenance[(int)$monitor['id']] ?? null;
+            $monitor['notice'] = $openNotice[(int)$monitor['id']] ?? null;
+        }
+        unset($monitor);
+
+        // A monitor under maintenance doesn't count as an outage.
         $upCount = 0;
         foreach ($monitors as $monitor) {
-            if ($monitor['current_status']) {
+            if ($monitor['current_status'] || $monitor['maintenance']) {
                 $upCount++;
             }
         }

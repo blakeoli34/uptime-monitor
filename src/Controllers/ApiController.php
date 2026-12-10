@@ -54,7 +54,7 @@ class ApiController extends BaseController {
                     FROM monitors m
                     JOIN status_page_monitors spm ON m.id = spm.monitor_id
                     LEFT JOIN monitor_status ms ON m.id = ms.monitor_id
-                    WHERE spm.status_page_id = ?
+                    WHERE spm.status_page_id = ? AND m.active = 1
                     ORDER BY m.name ASC";
             $params = [$statusPageId];
         } elseif ($statusPageSlug) {
@@ -64,7 +64,7 @@ class ApiController extends BaseController {
                     JOIN status_page_monitors spm ON m.id = spm.monitor_id
                     JOIN status_pages sp ON spm.status_page_id = sp.id
                     LEFT JOIN monitor_status ms ON m.id = ms.monitor_id
-                    WHERE sp.slug = ?
+                    WHERE sp.slug = ? AND m.active = 1
                     ORDER BY m.name ASC";
             $params = [$statusPageSlug];
         } else {
@@ -72,6 +72,7 @@ class ApiController extends BaseController {
                       m.id, m.name, ms.current_status
                     FROM monitors m
                     LEFT JOIN monitor_status ms ON m.id = ms.monitor_id
+                    WHERE m.active = 1
                     ORDER BY m.name ASC";
             $params = [];
         }
@@ -105,11 +106,28 @@ class ApiController extends BaseController {
         $this->json($response);
     }
     
+    /** Accepts a key from Settings → API keys, or the legacy API_KEY in .env. */
     private function validateApiKey() {
         $apiKey = $_SERVER['HTTP_X_API_KEY'] ?? $_GET['api_key'] ?? '';
-        $validKey = (string)\Core\Config::get('api.key');
+        if (!is_string($apiKey) || $apiKey === '') {
+            return false;
+        }
+
+        $row = $this->db->query(
+            "SELECT id FROM api_keys WHERE key_hash = ?",
+            [hash('sha256', $apiKey)]
+        )->fetch();
+        if ($row) {
+            $this->db->query(
+                "UPDATE api_keys SET last_used_at = UTC_TIMESTAMP()
+                 WHERE id = ? AND (last_used_at IS NULL OR last_used_at < UTC_TIMESTAMP() - INTERVAL 1 MINUTE)",
+                [$row['id']]
+            );
+            return true;
+        }
 
         // An unset key must never match an empty one.
-        return $validKey !== '' && is_string($apiKey) && hash_equals($validKey, $apiKey);
+        $legacy = (string)\Core\Config::get('api.key');
+        return $legacy !== '' && hash_equals($legacy, $apiKey);
     }
 }

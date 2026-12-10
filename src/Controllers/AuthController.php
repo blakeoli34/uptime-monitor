@@ -55,10 +55,7 @@ class AuthController extends BaseController {
         $password = $_POST['password'];
         $remember = isset($_POST['remember']);
     
-        if ($this->auth->login($username, $password)) {
-            if ($remember) {
-                setcookie('remember_token', $this->auth->createRememberToken(), time() + (86400 * 30), '/', '', true, true);
-            }
+        if ($this->auth->login($username, $password, $remember)) {
             $this->redirect('/');
         } else {
             $_SESSION['flash'] = ['type' => 'danger', 'message' => 'Invalid credentials'];

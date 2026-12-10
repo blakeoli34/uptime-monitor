@@ -28,9 +28,8 @@ class DashboardController extends BaseController {
             "SELECT m.id, m.name, ms.status_since, ms.last_error_message
              FROM monitors m
              JOIN monitor_status ms ON ms.monitor_id = m.id
-             WHERE m.user_id = ? AND m.active = 1 AND ms.current_status = 0
-             ORDER BY ms.status_since ASC",
-            [$this->auth->getCurrentUser()['id']]
+             WHERE m.active = 1 AND ms.current_status = 0
+             ORDER BY ms.status_since ASC"
         )->fetchAll();
 
         $hour = (int)(new \DateTimeImmutable('now', Time::tz()))->format('G');
@@ -48,17 +47,15 @@ class DashboardController extends BaseController {
     }
 
     private function getMonitorStats() {
-        $userId = $this->auth->getCurrentUser()['id'];
-        
         $sql = "SELECT 
             COUNT(m.id) as total_monitors,
             SUM(CASE WHEN ms.current_status = 1 THEN 1 ELSE 0 END) as monitors_up,
             SUM(CASE WHEN ms.current_status = 0 THEN 1 ELSE 0 END) as monitors_down
         FROM monitors m
         LEFT JOIN monitor_status ms ON m.id = ms.monitor_id
-        WHERE m.user_id = ? AND m.active = 1";
-        
-        $result = $this->db->query($sql, [$userId])->fetch();
+        WHERE m.active = 1";
+
+        $result = $this->db->query($sql)->fetch();
         
         return [
             'total' => (int)($result['total_monitors'] ?? 0),
@@ -68,17 +65,13 @@ class DashboardController extends BaseController {
     }
     
     private function getRecentIncidents() {
-        $userId = $this->auth->getCurrentUser()['id'];
-
         $incidents = $this->db->query(
             "SELECT m.name, mi.error_message, mi.started_at, mi.ended_at, mi.duration_seconds
              FROM monitor_incidents mi
              JOIN monitors m ON m.id = mi.monitor_id
-             WHERE m.user_id = ?
-               AND mi.started_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY
+             WHERE mi.started_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY
              ORDER BY mi.started_at DESC
-             LIMIT 20",
-            [$userId]
+             LIMIT 20"
         )->fetchAll();
 
         foreach ($incidents as &$incident) {
@@ -96,7 +89,6 @@ class DashboardController extends BaseController {
      * local day has elapsed, plus yesterday's percentage for the remainder.
      */
     private function getUptimeOverview() {
-        $userId = $this->auth->getCurrentUser()['id'];
         $today = Time::today();
         $yesterday = (new \DateTimeImmutable($today))->modify('-1 day')->format('Y-m-d');
 
@@ -106,9 +98,9 @@ class DashboardController extends BaseController {
              FROM monitors m
              JOIN monitor_status ms ON ms.monitor_id = m.id
              LEFT JOIN daily_uptime du ON du.monitor_id = m.id AND du.date = ?
-             WHERE m.user_id = ? AND m.active = 1
+             WHERE m.active = 1
              ORDER BY m.name ASC",
-            [$yesterday, $userId]
+            [$yesterday]
         )->fetchAll();
 
         $elapsed = Time::dayElapsedFraction();
@@ -127,7 +119,7 @@ class DashboardController extends BaseController {
         }
         unset($row);
 
-        $this->attachTimelines($rows, $userId);
+        $this->attachTimelines($rows);
         return $rows;
     }
 
@@ -136,7 +128,7 @@ class DashboardController extends BaseController {
      * ribbon on the dashboard. Uses confirmed incidents, so sub-threshold blips that
      * never became an outage don't show up as red.
      */
-    private function attachTimelines(array &$rows, int $userId): void {
+    private function attachTimelines(array &$rows): void {
         $now = time();
         $windowStart = $now - 86400;
         $pos = fn(int $ts) => max(0.0, min(100.0, ($ts - $windowStart) / 864));
@@ -145,11 +137,10 @@ class DashboardController extends BaseController {
             "SELECT i.monitor_id, i.started_at, i.ended_at
              FROM monitor_incidents i
              JOIN monitors m ON m.id = i.monitor_id
-             WHERE m.user_id = ? AND m.active = 1
+             WHERE m.active = 1
                AND (i.ended_at IS NULL OR i.ended_at > UTC_TIMESTAMP() - INTERVAL 24 HOUR)
                AND i.started_at < UTC_TIMESTAMP()
-             ORDER BY i.started_at ASC",
-            [$userId]
+             ORDER BY i.started_at ASC"
         )->fetchAll();
 
         $byMonitor = [];

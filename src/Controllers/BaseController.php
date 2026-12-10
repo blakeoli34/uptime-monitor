@@ -20,7 +20,7 @@ class BaseController {
         $data['currentUser'] = $this->auth->getCurrentUser();
         $data['currentPath'] = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
         if ($data['currentUser'] && !isset($data['navSummary'])) {
-            $data['navSummary'] = $this->navSummary((int)$data['currentUser']['id']);
+            $data['navSummary'] = $this->navSummary();
         }
         
         // Extract data to make variables available in view
@@ -37,16 +37,27 @@ class BaseController {
     }
 
     /** Small summary for the sidebar health card. */
-    protected function navSummary(int $userId): array {
+    protected function navSummary(): array {
         $row = \Core\Database::getInstance()->query(
             "SELECT COUNT(*) AS total,
                     SUM(CASE WHEN ms.current_status = 0 THEN 1 ELSE 0 END) AS down
              FROM monitors m
              LEFT JOIN monitor_status ms ON ms.monitor_id = m.id
-             WHERE m.user_id = ? AND m.active = 1",
-            [$userId]
+             WHERE m.active = 1"
         )->fetch();
         return ['total' => (int)($row['total'] ?? 0), 'down' => (int)($row['down'] ?? 0)];
+    }
+
+    protected function flash(string $type, string $message, array $errors = []): void {
+        $_SESSION['flash'] = ['type' => $type, 'message' => $message] + ($errors ? ['errors' => $errors] : []);
+    }
+
+    /** Stop a POST without a valid CSRF token. */
+    protected function requireCsrf(string $back): void {
+        if (!\Core\CSRF::validateToken($_POST['csrf_token'] ?? '')) {
+            $this->flash('danger', 'Your session expired. Please try again.');
+            $this->redirect($back);
+        }
     }
 
     protected function json($data, $status = 200) {

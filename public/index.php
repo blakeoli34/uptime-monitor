@@ -119,6 +119,40 @@ $router->add('GET', '/monitors/{id}', 'MonitorController@show');
 $router->add('GET', '/monitors/{id}/edit', 'MonitorController@edit');
 $router->add('POST', '/monitors/{id}/edit', 'MonitorController@update');
 $router->add('POST', '/monitors/{id}/delete', 'MonitorController@delete');
+$router->add('POST', '/monitors/{id}/toggle', 'MonitorController@toggle');
+$router->add('POST', '/monitors/{id}/check', 'MonitorController@check');
+
+// Maintenance windows and notices
+$router->add('POST', '/monitors/{id}/maintenance', 'MaintenanceController@store');
+$router->add('POST', '/maintenance/{id}/end', 'MaintenanceController@end');
+$router->add('POST', '/maintenance/{id}/delete', 'MaintenanceController@delete');
+$router->add('POST', '/monitors/{id}/notices', 'NoticeController@store');
+$router->add('POST', '/notices/{id}/edit', 'NoticeController@update');
+$router->add('POST', '/notices/{id}/resolve', 'NoticeController@resolve');
+$router->add('POST', '/notices/{id}/delete', 'NoticeController@delete');
+
+// Settings (admin) and account
+$router->add('GET', '/settings', 'SettingsController@index');
+$router->add('GET', '/settings/alerts', 'SettingsController@alerts');
+$router->add('POST', '/settings/alerts', 'SettingsController@saveAlerts');
+$router->add('GET', '/settings/channels/add', 'SettingsController@createChannel');
+$router->add('POST', '/settings/channels/add', 'SettingsController@storeChannel');
+$router->add('GET', '/settings/channels/{id}/edit', 'SettingsController@editChannel');
+$router->add('POST', '/settings/channels/{id}/edit', 'SettingsController@updateChannel');
+$router->add('POST', '/settings/channels/{id}/delete', 'SettingsController@deleteChannel');
+$router->add('POST', '/settings/channels/{id}/test', 'SettingsController@testChannel');
+$router->add('GET', '/settings/email', 'SettingsController@email');
+$router->add('POST', '/settings/email', 'SettingsController@saveEmail');
+$router->add('POST', '/settings/email/test', 'SettingsController@testEmail');
+$router->add('GET', '/settings/users', 'UserController@index');
+$router->add('POST', '/settings/users/add', 'UserController@store');
+$router->add('POST', '/settings/users/{id}/edit', 'UserController@update');
+$router->add('POST', '/settings/users/{id}/delete', 'UserController@delete');
+$router->add('GET', '/settings/api-keys', 'ApiKeyController@index');
+$router->add('POST', '/settings/api-keys/add', 'ApiKeyController@store');
+$router->add('POST', '/settings/api-keys/{id}/delete', 'ApiKeyController@delete');
+$router->add('GET', '/account', 'UserController@account');
+$router->add('POST', '/account', 'UserController@saveAccount');
 
 // Status page routes
 $router->add('GET', '/status-pages', 'StatusPageController@index');
