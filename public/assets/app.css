@@ -1217,8 +1217,10 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; letter-spacing: 
 .m-card .m-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
 .m-card.is-down { border-color: color-mix(in srgb, var(--down) 45%, var(--line)); box-shadow: 0 0 0 3px var(--down-soft), var(--shadow); }
 
-.sp-card { padding: 22px; display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
+.sp-card { padding: 22px; display: flex; flex-direction: column; gap: 16px; }
+.sp-card:has(.menu.is-open) { z-index: 20; }
 .sp-card .sp-preview {
+    --glow: radial-gradient(circle, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0) 65%) no-repeat;
     position: relative;
     height: 92px;
     margin: -22px -22px 0;
@@ -1226,23 +1228,14 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; letter-spacing: 
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
-    background: linear-gradient(135deg, #0d3a20, #1f8a47);
+    border-radius: var(--radius) var(--radius) 0 0;
+    background: var(--glow) calc(100% + 70px) -120px / 230px 230px, linear-gradient(135deg, #0d3a20, #1f8a47);
     color: #eafff1;
-    overflow: hidden;
+    transition: background-position 0.8s var(--ease-out);
 }
-.sp-card .sp-preview.is-down { background: linear-gradient(135deg, #3a0d14, #b7323f); color: #ffecee; }
-.sp-card .sp-preview.is-warn { background: linear-gradient(135deg, #3d2a06, #b9801b); color: #fff5e3; }
-.sp-card .sp-preview::after {
-    content: '';
-    position: absolute;
-    width: 200px; height: 200px;
-    right: -60px; top: -110px;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.16);
-    filter: blur(10px);
-    transition: transform 0.8s var(--ease-out);
-}
-.sp-card:hover .sp-preview::after { transform: translate(-30px, 20px) scale(1.2); }
+.sp-card .sp-preview.is-down { background: var(--glow) calc(100% + 70px) -120px / 230px 230px, linear-gradient(135deg, #3a0d14, #b7323f); color: #ffecee; }
+.sp-card .sp-preview.is-warn { background: var(--glow) calc(100% + 70px) -120px / 230px 230px, linear-gradient(135deg, #3d2a06, #b9801b); color: #fff5e3; }
+.sp-card:hover .sp-preview { background-position: calc(100% + 30px) -95px, 0 0; }
 .sp-card .sp-preview strong { font-family: var(--font-display); font-size: 15px; display: flex; align-items: center; gap: 8px; }
 .sp-card .sp-preview .dot { --c: #fff; box-shadow: none; }
 .sp-card h3 { font-size: 19px; }
