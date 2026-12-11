@@ -62,6 +62,55 @@ class History {
     }
 
     /** IDs of monitors inside an active maintenance window right now. */
+    /**
+     * Hourly response-time points for the last 30 days, plus uptime and
+     * average response for 24h / 7d / 30d.
+     * @return array ['points' => [...], 'stats' => ['24h' => [...], '7d' => [...], '30d' => [...]]]
+     */
+    public static function recent(int $monitorId): array {
+        $hourly = Database::getInstance()->query(
+            "SELECT hour, checks, failures, response_total, response_min, response_max
+             FROM monitor_hourly
+             WHERE monitor_id = ? AND hour >= UTC_TIMESTAMP() - INTERVAL 30 DAY
+             ORDER BY hour ASC",
+            [$monitorId]
+        )->fetchAll();
+
+        $points = [];
+        $now = time();
+        $cuts = ['24h' => $now - 86400, '7d' => $now - 7 * 86400, '30d' => 0];
+        $agg = ['24h' => [0, 0, 0], '7d' => [0, 0, 0], '30d' => [0, 0, 0]];
+        foreach ($hourly as $h) {
+            $ts = Time::fromDb($h['hour'])->getTimestamp();
+            $checks = (int)$h['checks'];
+            $points[] = [
+                't' => $ts,
+                'avg' => $checks ? (int)round($h['response_total'] / $checks) : null,
+                'min' => $h['response_min'] !== null ? (int)$h['response_min'] : null,
+                'max' => $h['response_max'] !== null ? (int)$h['response_max'] : null,
+                'checks' => $checks,
+                'fail' => (int)$h['failures'],
+            ];
+            foreach ($cuts as $key => $cut) {
+                // An hour bucket counts if any part of it falls inside the range.
+                if ($ts + 3600 > $cut) {
+                    $agg[$key][0] += $checks;
+                    $agg[$key][1] += (int)$h['failures'];
+                    $agg[$key][2] += (int)$h['response_total'];
+                }
+            }
+        }
+        $stats = [];
+        foreach ($agg as $key => [$checks, $fails, $total]) {
+            $stats[$key] = [
+                'uptime' => $checks ? 100 * ($checks - $fails) / $checks : null,
+                'response' => $checks ? (int)round($total / $checks) : null,
+                'checks' => $checks,
+            ];
+        }
+        return ['points' => $points, 'stats' => $stats];
+    }
+
     public static function inMaintenance(): array {
         return array_map('intval', Database::getInstance()->query(
             "SELECT DISTINCT monitor_id FROM maintenance_windows

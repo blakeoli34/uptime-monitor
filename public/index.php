@@ -13,12 +13,12 @@ if (PHP_SAPI === 'cli-server' && $requestUri !== '/' && is_file(__DIR__ . $reque
 // Handle static image files
 if (strpos($requestUri, '/images/') === 0) {
     $imagePath = __DIR__ . '/../src' . $requestUri;
-    
+
     // If file exists, serve it with appropriate headers
     if (file_exists($imagePath)) {
         $extension = pathinfo($imagePath, PATHINFO_EXTENSION);
         $contentType = 'application/octet-stream'; // Default
-        
+
         // Set appropriate content type based on file extension
         switch(strtolower($extension)) {
             case 'png':
@@ -39,7 +39,7 @@ if (strpos($requestUri, '/images/') === 0) {
                 header('Content-Disposition: inline');
                 break;
         }
-        
+
         // Cache control
         $expires = 60*60*24*30; // 30 days
         header("Pragma: public");
@@ -50,7 +50,7 @@ if (strpos($requestUri, '/images/') === 0) {
         readfile($imagePath);
         exit;
     }
-    
+
     // If file doesn't exist, return 404
     header($_SERVER["SERVER_PROTOCOL"] . " 404 Not Found");
     echo "404 Not Found";
@@ -162,6 +162,7 @@ $router->add('GET', '/status-pages/{id}/edit', 'StatusPageController@edit');
 $router->add('POST', '/status-pages/{id}/edit', 'StatusPageController@update');
 $router->add('POST', '/status-pages/{id}/delete', 'StatusPageController@delete');
 $router->add('GET', '/status/{slug}', 'StatusPageController@show');
+$router->add('GET', '/status/{slug}/monitors/{id}', 'StatusPageController@monitor');
 
 // Handle the request
 $router->handle($_SERVER['REQUEST_METHOD'], parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH));

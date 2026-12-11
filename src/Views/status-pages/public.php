@@ -166,6 +166,7 @@ $avgResponse = $responses ? (int)round(array_sum($responses) / count($responses)
                     $tracked = count(array_filter($monitor['daily_status'], fn($d) => $d['state'] !== 'before'));
                 ?>
                 <div class="sp-row">
+                    <a class="sp-row-link" href="<?= e($base) ?>/monitors/<?= (int)$monitor['id'] ?>" aria-label="Details for <?= e($monitor['name']) ?>"></a>
                     <div class="sp-row-head">
                         <span class="dot dot--lg <?= $isMaint ? 'dot--warn' : ($isUp ? '' : 'dot--down') ?>"></span>
                         <div class="title">
@@ -195,6 +196,7 @@ $avgResponse = $responses ? (int)round(array_sum($responses) / count($responses)
                                 <span><?= $tracked < 90 ? 'uptime · ' . $tracked . ($tracked === 1 ? ' day' : ' days') : 'uptime' ?></span>
                             </div>
                         <?php endif; ?>
+                        <span class="sp-row-go" aria-hidden="true"><?= icon('chevron-right', 'icon-sm') ?></span>
                     </div>
                     <?php if ($showBars):
                         $series = $monitor['daily_status'];

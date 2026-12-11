@@ -507,7 +507,89 @@ class StatusPageController extends BaseController {
         $partialOutage = !$allUp && $upCount > 0;
 
         $pageTitle = stripos($page['name'], 'status') !== false ? $page['name'] : $page['name'] . ' status';
+        $base = $this->publicBase($page);
 
         require __DIR__ . '/../Views/status-pages/public.php';
+    }
+
+    /** Links on a custom domain live at its root; otherwise under /status/{slug}. */
+    private function publicBase(array $page): string {
+        $host = strtolower((string)($_SERVER['HTTP_HOST'] ?? ''));
+        return strpos($host, 'status.') === 0 ? '' : '/status/' . rawurlencode($page['slug']);
+    }
+
+    /** Public detail page for one monitor on a status page. */
+    public function monitor($slug, $id) {
+        $page = $this->db->query(
+            "SELECT * FROM status_pages WHERE slug = ? AND is_public = 1",
+            [$slug]
+        )->fetch();
+        if (!$page) {
+            $this->error('Status page not found', 404);
+        }
+
+        $monitor = $this->db->query(
+            "SELECT m.id, COALESCE(spm.display_name, m.name) AS name, m.type, m.url, m.created_at,
+                    spm.description AS public_description, spm.show_link,
+                    ms.current_status, ms.status_since, ms.last_check_time, ms.last_response_time,
+                    ms.stats_date, ms.daily_uptime_percentage AS todays_uptime
+             FROM status_page_monitors spm
+             JOIN monitors m ON m.id = spm.monitor_id
+             LEFT JOIN monitor_status ms ON ms.monitor_id = m.id
+             WHERE spm.status_page_id = ? AND spm.monitor_id = ? AND m.active = 1",
+            [$page['id'], (int)$id]
+        )->fetch();
+        if (!$monitor) {
+            $this->error('Service not found', 404);
+        }
+        $monitorId = (int)$monitor['id'];
+        $monitor['status_since'] = $monitor['status_since'] ?: $monitor['created_at'];
+
+        $history = \Core\History::daily([$monitor], 90)[$monitorId];
+        ['points' => $points, 'stats' => $stats] = \Core\History::recent($monitorId);
+        $stats['90d'] = ['uptime' => $history['average'], 'response' => null, 'checks' => null];
+
+        $incidents = $this->db->query(
+            "SELECT started_at, ended_at, error_message, duration_seconds
+             FROM monitor_incidents
+             WHERE monitor_id = ? AND started_at >= UTC_TIMESTAMP() - INTERVAL 90 DAY
+             ORDER BY started_at DESC LIMIT 50",
+            [$monitorId]
+        )->fetchAll();
+        foreach ($incidents as &$incident) {
+            $incident['duration_seconds'] = $incident['ended_at']
+                ? (int)$incident['duration_seconds']
+                : Time::secondsSince($incident['started_at']);
+        }
+        unset($incident);
+
+        $maintenance = $this->db->query(
+            "SELECT title, starts_at, ends_at, (starts_at <= UTC_TIMESTAMP()) AS is_active
+             FROM maintenance_windows
+             WHERE monitor_id = ? AND ends_at > UTC_TIMESTAMP() AND starts_at < UTC_TIMESTAMP() + INTERVAL 7 DAY
+             ORDER BY starts_at ASC",
+            [$monitorId]
+        )->fetchAll();
+
+        $notices = $this->db->query(
+            "SELECT severity, title, body, created_at, updated_at, resolved_at
+             FROM monitor_notices
+             WHERE monitor_id = ? AND (resolved_at IS NULL OR resolved_at > UTC_TIMESTAMP() - INTERVAL 30 DAY)
+             ORDER BY (resolved_at IS NULL) DESC, FIELD(severity, 'major', 'minor', 'info'), created_at DESC",
+            [$monitorId]
+        )->fetchAll();
+
+        $activeMaintenance = null;
+        foreach ($maintenance as $w) {
+            if ((int)$w['is_active'] === 1) {
+                $activeMaintenance = $w;
+                break;
+            }
+        }
+
+        $base = $this->publicBase($page);
+        $pageTitle = $monitor['name'] . ' · ' . $page['name'];
+
+        require __DIR__ . '/../Views/status-pages/monitor.php';
     }
 }

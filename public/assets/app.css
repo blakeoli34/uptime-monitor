@@ -1876,3 +1876,36 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; letter-spacing: 
 .sp-row-head .sp-rt { padding-right: 18px; margin-right: 4px; border-right: 1px solid var(--line); }
 .sp-row-head:has(.sp-rt:last-child) .sp-rt { border-right: 0; padding-right: 0; margin-right: 0; }
 @media (max-width: 560px) { .sp-row-head .sp-rt { display: none; } }
+
+
+/* ---------- Status page: rows open the service detail page ---------- */
+.sp-row { position: relative; }
+.sp-row-link { position: absolute; inset: 0; z-index: 0; border-radius: inherit; }
+.sp-row-link:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.sp-row .sp-link, .sp-row .bars, .sp-row .bars-since, .sp-row .row-note { position: relative; z-index: 1; }
+.sp-row { cursor: pointer; }
+.sp-row-go {
+    display: inline-grid; place-items: center; width: 28px; height: 28px; margin-left: 2px;
+    border-radius: 50%; color: var(--muted);
+    transition: transform 0.25s var(--ease-out), color 0.2s, background 0.2s;
+}
+.sp-row:hover .sp-row-go { color: var(--brand-deep); background: var(--brand-soft); transform: translateX(3px); }
+@media (max-width: 560px) { .sp-row-go { display: none; } }
+
+/* ---------- Status page: service detail ---------- */
+.sp-detail-head { margin: clamp(8px, 2vw, 18px) 0 22px; }
+.sp-detail-head .back-link { margin-bottom: 14px; }
+.sp-detail-head h1 { font-family: var(--font-display); font-size: clamp(30px, 5vw, 46px); letter-spacing: -0.035em; line-height: 1.05; }
+.sp-detail-head .lead { margin-top: 10px; font-size: 16px; color: var(--ink-2); max-width: 60ch; }
+.sp-visit { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.sp-visit:hover { color: var(--brand-deep); }
+.sp--detail .mon-status { margin-bottom: 20px; }
+.sp--detail .sp-notices { margin-bottom: 20px; }
+.sp--detail .sp-stats { margin-bottom: 20px; }
+.sp--detail .sp-block { margin-bottom: 20px; }
+.sp-more > summary { padding-left: 24px; }
+
+/* Chart range buttons stay on one line on phones */
+.card-title { flex-wrap: wrap; row-gap: 12px; }
+.filters button { white-space: nowrap; }
+@media (max-width: 420px) { .filters button { padding-left: 10px; padding-right: 10px; } }

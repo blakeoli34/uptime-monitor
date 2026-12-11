@@ -46,6 +46,15 @@
         items.forEach(function (el) { io.observe(el); });
     }
 
+    /* ---------- Status page rows: a click anywhere opens the service ---------- */
+    document.addEventListener('click', function (e) {
+        var row = e.target.closest && e.target.closest('.sp-row');
+        if (!row || e.defaultPrevented || e.button !== 0 || e.target.closest('a, button, summary')) return;
+        var link = $('.sp-row-link', row);
+        if (!link) return;
+        if (e.metaKey || e.ctrlKey) window.open(link.href, '_blank'); else window.location.href = link.href;
+    });
+
     /* ---------- Count-up numbers ---------- */
     function initCountUp(root) {
         $$('[data-count]', root).forEach(function (el) {
@@ -321,9 +330,16 @@
                     var fresh = doc.getElementById('live');
                     var live = document.getElementById('live');
                     if (fresh && live) {
+                        var activeRange = $('[data-rt-range] .is-active', live);
+                        var rangeKey = activeRange && activeRange.getAttribute('data-range');
                         live.classList.add('no-anim');
                         live.innerHTML = fresh.innerHTML;
                         live.className = fresh.className + ' no-anim';
+                        $$('[data-rt-chart]', live).forEach(initChart);
+                        if (rangeKey) {
+                            var again = $('[data-rt-range] [data-range="' + rangeKey + '"]', live);
+                            if (again) again.click();
+                        }
                     }
                 })
                 .catch(function () { /* keep showing the last good data */ })
@@ -575,6 +591,8 @@
                 svg.appendChild(lbl);
             }
             var ticks = range === '24h' ? 6 : range === '7d' ? 7 : 6;
+            // About one label per 90px so they never overlap on narrow screens.
+            ticks = Math.max(2, Math.min(ticks, Math.floor(W / 90)));
             for (var i = 0; i <= ticks; i++) {
                 var t = s.from + (s.to - s.from) * i / ticks;
                 var tl = svgEl('text', { x: x(t), y: H - 8, class: 'rt-axis', 'text-anchor': i === 0 ? 'start' : i === ticks ? 'end' : 'middle' });
@@ -666,6 +684,7 @@
         });
         var raf = null;
         window.addEventListener('resize', function () {
+            if (!box.isConnected) return;
             cancelAnimationFrame(raf);
             raf = requestAnimationFrame(draw);
         });
