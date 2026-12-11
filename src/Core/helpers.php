@@ -48,6 +48,8 @@ if (!function_exists('icon')) {
             'webhook' => '<path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2M6 17l3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06M12 6l3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8"/>',
             'arrow-right' => '<path d="M5 12h14M12 5l7 7-7 7"/>',
             'arrow-left' => '<path d="M19 12H5M12 19l-7-7 7-7"/>',
+            'chevron-up' => '<path d="m18 15-6-6-6 6"/>',
+            'chevron-down' => '<path d="m6 9 6 6 6-6"/>',
             'mail' => '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',
             'pause' => '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
             'play' => '<path d="m6 3 14 9-14 9V3z"/>',

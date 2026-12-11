@@ -36,6 +36,13 @@ if ($allUp && $maintCount > 0) {
     $lead = 'All monitored services are currently unavailable. We’re on it.';
 }
 $appName = \Core\Config::get('app.name') ?: 'Uptime';
+$showUptime = !empty($page['show_uptime']);
+$showBars = !empty($page['show_bars']);
+$showResponse = !empty($page['show_response_time']);
+$showIncidents = !empty($page['show_incidents']);
+$showErrors = !empty($page['show_error_details']);
+$responses = array_filter(array_column($monitors, 'avg_response'), fn($v) => $v !== null);
+$avgResponse = $responses ? (int)round(array_sum($responses) / count($responses)) : null;
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -83,18 +90,28 @@ $appName = \Core\Config::get('app.name') ?: 'Uptime';
             </div>
 
             <div class="sp-hero-stats">
-                <div>
-                    <strong><span data-count="<?= number_format($overall, 2, '.', '') ?>" data-decimals="2"><?= number_format($overall, 2) ?></span>%</strong>
-                    <span>Uptime · 90 days</span>
-                </div>
+                <?php if ($showUptime): ?>
+                    <div>
+                        <strong><span data-count="<?= number_format($overall, 2, '.', '') ?>" data-decimals="2"><?= number_format($overall, 2) ?></span>%</strong>
+                        <span>Uptime · 90 days</span>
+                    </div>
+                <?php endif; ?>
                 <div>
                     <strong><span data-count="<?= $total - $downCount ?>"><?= $total - $downCount ?></span>/<?= $total ?></strong>
                     <span>Services up</span>
                 </div>
-                <div>
-                    <strong data-count="<?= count($incidents) ?>"><?= count($incidents) ?></strong>
-                    <span>Incidents · 30 days</span>
-                </div>
+                <?php if ($showResponse && $avgResponse !== null): ?>
+                    <div>
+                        <strong><span data-count="<?= $avgResponse ?>"><?= $avgResponse ?></span><small>ms</small></strong>
+                        <span>Avg response · 24h</span>
+                    </div>
+                <?php endif; ?>
+                <?php if ($showIncidents): ?>
+                    <div>
+                        <strong data-count="<?= count($incidents) ?>"><?= count($incidents) ?></strong>
+                        <span>Incidents · 30 days</span>
+                    </div>
+                <?php endif; ?>
             </div>
         </section>
 
@@ -152,19 +169,34 @@ $appName = \Core\Config::get('app.name') ?: 'Uptime';
                     <div class="sp-row-head">
                         <span class="dot dot--lg <?= $isMaint ? 'dot--warn' : ($isUp ? '' : 'dot--down') ?>"></span>
                         <div class="title">
-                            <h3><?= e($monitor['name']) ?></h3>
+                            <?php if (!empty($monitor['show_link']) && $monitor['type'] === 'http' && preg_match('#^https?://#i', (string)$monitor['url'])): ?>
+                                <h3><a class="sp-link" href="<?= e($monitor['url']) ?>" target="_blank" rel="noopener"><?= e($monitor['name']) ?><?= icon('external', 'icon-sm') ?></a></h3>
+                            <?php else: ?>
+                                <h3><?= e($monitor['name']) ?></h3>
+                            <?php endif; ?>
+                            <?php if (!empty($monitor['public_description'])): ?>
+                                <p class="sp-row-desc"><?= e($monitor['public_description']) ?></p>
+                            <?php endif; ?>
                             <?php if ($isMaint): ?>
                                 <p class="since">Under maintenance · until <?= Time::format($monitor['maintenance']['ends_at'], 'g:ia T') ?></p>
                             <?php else: ?>
                                 <p class="since"><?= $isUp ? 'Operational' : 'Down' ?> · for <?= Time::since($monitor['status_since']) ?></p>
                             <?php endif; ?>
                         </div>
-                        <div class="uptime">
-                            <strong class="pct--<?= uptime_tone($uptime) ?>"><?= number_format($uptime, 2) ?>%</strong>
-                            <span><?= $tracked < 90 ? 'uptime · ' . $tracked . ($tracked === 1 ? ' day' : ' days') : 'uptime' ?></span>
-                        </div>
+                        <?php if ($showResponse && ($monitor['avg_response'] ?? null) !== null): ?>
+                            <div class="uptime sp-rt">
+                                <strong><?= number_format($monitor['avg_response']) ?><small>ms</small></strong>
+                                <span>avg · 24h</span>
+                            </div>
+                        <?php endif; ?>
+                        <?php if ($showUptime): ?>
+                            <div class="uptime">
+                                <strong class="pct--<?= uptime_tone($uptime) ?>"><?= number_format($uptime, 2) ?>%</strong>
+                                <span><?= $tracked < 90 ? 'uptime · ' . $tracked . ($tracked === 1 ? ' day' : ' days') : 'uptime' ?></span>
+                            </div>
+                        <?php endif; ?>
                     </div>
-                    <?php
+                    <?php if ($showBars):
                         $series = $monitor['daily_status'];
                         $barsClass = 'bars--90';
                         $barsLabel = $monitor['name'] . ': ' . number_format($uptime, 2) . '% uptime over ' . ($tracked < 90 ? $tracked . ' days' : '90 days');
@@ -175,6 +207,7 @@ $appName = \Core\Config::get('app.name') ?: 'Uptime';
                         <span><span class="full">90 days ago</span><span class="short">45 days ago</span></span>
                         <span>Today</span>
                     </div>
+                    <?php endif; ?>
                     <?php if ($monitor['notice']): ?>
                         <p class="row-note"><?= icon('megaphone', 'icon-sm') ?> <?= e($monitor['notice']['title']) ?></p>
                     <?php endif; ?>
@@ -183,6 +216,7 @@ $appName = \Core\Config::get('app.name') ?: 'Uptime';
             </div>
         </section>
 
+        <?php if ($showIncidents): ?>
         <section class="sp-section">
             <div class="sp-section-head" data-reveal>
                 <h2>Incident history</h2>
@@ -211,7 +245,7 @@ $appName = \Core\Config::get('app.name') ?: 'Uptime';
                                         <?php else: ?>
                                             <span class="pill pill--up">Resolved · lasted <?= Time::duration($incident['duration_seconds'], false) ?></span>
                                         <?php endif; ?>
-                                        <?php if (!empty($incident['error_message'])): ?>
+                                        <?php if ($showErrors && !empty($incident['error_message'])): ?>
                                             <span class="mono"><?= e($incident['error_message']) ?></span>
                                         <?php endif; ?>
                                     </div>
@@ -222,6 +256,7 @@ $appName = \Core\Config::get('app.name') ?: 'Uptime';
                 <?php endif; ?>
             </div>
         </section>
+        <?php endif; ?>
     </div>
 
     <footer class="sp-footer">

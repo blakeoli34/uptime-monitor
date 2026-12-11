@@ -3,12 +3,23 @@ $action = $isNew ? '/status-pages/add' : '/status-pages/' . (int)$page['id'] . '
 $selected = array_map('intval', $selectedMonitors ?? []);
 $isPublic = $isNew ? true : !empty($page['is_public']);
 $appUrl = rtrim($config['app']['url'], '/');
+$display = $display ?? [];
+$opt = function (string $key, bool $default) use ($page, $isNew) {
+    return $isNew ? $default : !empty($page[$key]);
+};
+$switches = [
+    ['show_uptime', true, 'Uptime percentages', 'Each service’s uptime, and the overall figure at the top.'],
+    ['show_bars', true, '90-day history bars', 'One bar per day, colored by that day’s uptime.'],
+    ['show_response_time', false, 'Response time', 'Average response time over the last 24 hours.'],
+    ['show_incidents', true, 'Incident history', 'Outages from the last 30 days.'],
+    ['show_error_details', true, 'Error details in incidents', 'Technical messages such as “HTTP 503”. Turn off to only show when and how long.'],
+];
 ?>
 <div class="page-head" data-reveal>
     <div>
         <a href="/status-pages" class="back-link"><?= icon('arrow-left', 'icon-sm') ?> All status pages</a>
         <h1><?= $isNew ? 'New status page' : e($page['name']) ?></h1>
-        <p>Choose which monitors appear and where the page lives.</p>
+        <p>Choose which monitors appear, how they’re presented, and where the page lives.</p>
     </div>
 </div>
 
@@ -64,6 +75,59 @@ $appUrl = rtrim($config['app']['url'], '/');
                     <?php endforeach; ?>
                 </div>
             <?php endif; ?>
+        </section>
+
+        <section class="card form-section" data-reveal style="--d:2" id="monitorDetails" <?= $selected ? '' : 'hidden' ?>>
+            <h2>Monitor details</h2>
+            <p class="muted">How each monitor appears on this page. Leave a name blank to use the monitor’s own name. Use the arrows to set the order.</p>
+            <div class="spm-list" id="spmList">
+                <?php foreach ($monitors ?? [] as $monitor):
+                    $id = (int)$monitor['id'];
+                    $d = $display[$id] ?? [];
+                    $isHttp = $monitor['type'] === 'http';
+                ?>
+                    <div class="spm-row" data-id="<?= $id ?>" <?= in_array($id, $selected, true) ? '' : 'hidden' ?>>
+                        <input type="hidden" name="order[]" value="<?= $id ?>">
+                        <div class="spm-move">
+                            <button type="button" class="btn btn--sm btn--icon" data-move="-1" aria-label="Move <?= e($monitor['name']) ?> up"><?= icon('chevron-up', 'icon-sm') ?></button>
+                            <button type="button" class="btn btn--sm btn--icon" data-move="1" aria-label="Move <?= e($monitor['name']) ?> down"><?= icon('chevron-down', 'icon-sm') ?></button>
+                        </div>
+                        <div class="spm-fields">
+                            <div class="spm-title">
+                                <strong><?= e($monitor['name']) ?></strong>
+                                <?php if ($isHttp && $monitor['url']): ?><span class="mono"><?= e(preg_replace('#^https?://#', '', rtrim($monitor['url'], '/'))) ?></span><?php endif; ?>
+                            </div>
+                            <div class="grid-fields">
+                                <input class="input" type="text" name="display[<?= $id ?>][name]" value="<?= e($d['display_name'] ?? '') ?>" placeholder="Public name (optional)" maxlength="255" aria-label="Public name for <?= e($monitor['name']) ?>">
+                                <input class="input" type="text" name="display[<?= $id ?>][description]" value="<?= e($d['description'] ?? '') ?>" placeholder="Short description (optional)" maxlength="255" aria-label="Description for <?= e($monitor['name']) ?>">
+                            </div>
+                            <?php if ($isHttp): ?>
+                                <label class="check">
+                                    <input type="checkbox" name="display[<?= $id ?>][link]" value="1" <?= !empty($d['show_link']) ? 'checked' : '' ?>>
+                                    <span>Link the name to the website</span>
+                                </label>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        </section>
+
+        <section class="card form-section" data-reveal style="--d:2">
+            <h2>What visitors see</h2>
+            <p class="muted">Choose which details this page shows.</p>
+            <div class="switch-list">
+                <?php foreach ($switches as [$key, $default, $title, $help]): ?>
+                    <label class="switch">
+                        <input type="checkbox" name="<?= $key ?>" value="1" <?= $opt($key, $default) ? 'checked' : '' ?>>
+                        <span class="track"></span>
+                        <span>
+                            <strong style="display:block;font-size:14px"><?= e($title) ?></strong>
+                            <span class="help"><?= e($help) ?></span>
+                        </span>
+                    </label>
+                <?php endforeach; ?>
+            </div>
         </section>
 
         <section class="card form-section" data-reveal style="--d:3">
@@ -131,9 +195,19 @@ document.addEventListener('DOMContentLoaded', function () {
     var boxes = Array.prototype.slice.call(document.querySelectorAll('#monitorChips input'));
     var count = document.getElementById('selCount');
     var toggle = document.getElementById('toggleAll');
+    var details = document.getElementById('monitorDetails');
+    var list = document.getElementById('spmList');
     function sync() {
         var n = boxes.filter(function (b) { return b.checked; }).length;
         count.textContent = n;
+        boxes.forEach(function (b) {
+            var row = list && list.querySelector('.spm-row[data-id="' + b.value + '"]');
+            if (!row) return;
+            // A newly ticked monitor goes to the bottom of the order.
+            if (b.checked && row.hidden) list.appendChild(row);
+            row.hidden = !b.checked;
+        });
+        if (details) details.hidden = n === 0;
         if (toggle) toggle.textContent = n === boxes.length ? 'Clear all' : 'Select all';
     }
     boxes.forEach(function (b) { b.addEventListener('change', sync); });
@@ -143,5 +217,18 @@ document.addEventListener('DOMContentLoaded', function () {
         sync();
     });
     sync();
+
+    if (list) list.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-move]');
+        if (!btn) return;
+        var row = btn.closest('.spm-row');
+        var step = parseInt(btn.getAttribute('data-move'), 10);
+        var sib = row;
+        do { sib = step < 0 ? sib.previousElementSibling : sib.nextElementSibling; } while (sib && sib.hidden);
+        if (!sib) return;
+        if (step < 0) list.insertBefore(row, sib); else list.insertBefore(sib, row);
+        row.classList.remove('is-moved'); void row.offsetWidth; row.classList.add('is-moved');
+        btn.focus();
+    });
 });
 </script>

@@ -32,6 +32,20 @@
         items.forEach(function (el) { io.observe(el); });
     }
 
+    /* ---------- Bars animate as they scroll into view ---------- */
+    function initBarsInView(root) {
+        var items = $$('.bars:not(.is-seen), .ribbon:not(.is-seen)', root);
+        if (!items.length) return;
+        var show = function (el) { el.classList.add('is-seen'); };
+        if (reduceMotion || !('IntersectionObserver' in window)) { items.forEach(show); return; }
+        var io = new IntersectionObserver(function (entries) {
+            entries.forEach(function (entry) {
+                if (entry.isIntersecting) { show(entry.target); io.unobserve(entry.target); }
+            });
+        }, { rootMargin: '0px 0px -30px 0px', threshold: 0.1 });
+        items.forEach(function (el) { io.observe(el); });
+    }
+
     /* ---------- Count-up numbers ---------- */
     function initCountUp(root) {
         $$('[data-count]', root).forEach(function (el) {
@@ -661,6 +675,7 @@
 
     /* ---------- Boot ---------- */
     initReveal(document);
+    initBarsInView(document);
     initCountUp(document);
     initRings(document);
 })();

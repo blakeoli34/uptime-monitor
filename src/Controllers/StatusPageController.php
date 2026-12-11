@@ -31,11 +31,12 @@ class StatusPageController extends BaseController {
 
     public function create() {
         $this->auth->requireLogin();
-        
-        $monitors = $this->db->query("SELECT id, name FROM monitors ORDER BY name ASC")->fetchAll();
-        
+
+        $monitors = $this->db->query("SELECT id, name, type, url FROM monitors ORDER BY name ASC")->fetchAll();
+
         $this->view('status-pages/edit', [
             'page' => null,
+            'display' => [],
             'monitors' => $monitors,
             'isNew' => true,
             'pageTitle' => 'New status page'
@@ -50,7 +51,7 @@ class StatusPageController extends BaseController {
             $this->redirect('/status-pages/add');
             return;
         }
-    
+
         $validator = new \Core\Validator();
         $rules = [
             'name' => ['required', 'min:1', 'max:255'],
@@ -60,7 +61,7 @@ class StatusPageController extends BaseController {
             'custom_domain' => ['max:255'],
             'monitor_ids' => []  // Made optional since it was causing validation failure
         ];
-    
+
         if (!$validator->validate($_POST, $rules)) {
             $_SESSION['flash'] = [
                 'type' => 'danger',
@@ -70,7 +71,7 @@ class StatusPageController extends BaseController {
             $this->redirect('/status-pages/add');
             return;
         }
-    
+
         $data = $validator->sanitize($_POST, [
             'name' => 'string',
             'slug' => 'string',
@@ -79,45 +80,32 @@ class StatusPageController extends BaseController {
         ]);
 
         $userId = $this->auth->getCurrentUser()['id'];
-    
+
         try {
             $this->db->getConnection()->beginTransaction();
-            
-            $sql = "INSERT INTO status_pages (user_id, name, slug, description, is_public, custom_domain) 
-                    VALUES (?, ?, ?, ?, ?, ?)";
 
-            $this->db->query($sql, [
+            $options = $this->displayOptions();
+            $sql = "INSERT INTO status_pages (user_id, name, slug, description, is_public, custom_domain,
+                        show_uptime, show_bars, show_response_time, show_incidents, show_error_details)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+            $this->db->query($sql, array_merge([
                 $userId,
                 $data['name'],
                 $data['slug'],
                 $data['description'] ?? null,
                 isset($_POST['is_public']) ? 1 : 0,
                 $data['custom_domain'] ?? null
-            ]);
-            
-            $pageId = $this->db->getConnection()->lastInsertId();
-            
-            // Handle monitor associations
-            $monitorIds = $this->existingMonitorIds((array)($_POST['monitor_ids'] ?? []));
-            if ($monitorIds) {
-                $values = array_fill(0, count($monitorIds), "(?, ?)");
-                $sql = "INSERT INTO status_page_monitors (status_page_id, monitor_id) VALUES " . 
-                       implode(', ', $values);
-                
-                $params = [];
-                foreach ($monitorIds as $monitorId) {
-                    $params[] = $pageId;
-                    $params[] = $monitorId;
-                }
-                
-                $this->db->query($sql, $params);
-            }
-            
+            ], array_values($options)));
+
+            $pageId = (int)$this->db->getConnection()->lastInsertId();
+            $this->saveMonitors($pageId);
+
             $this->db->getConnection()->commit();
-            
+
             $_SESSION['flash'] = ['type' => 'success', 'message' => 'Status page created successfully'];
             $this->redirect('/status-pages');
-            
+
         } catch (\Exception $e) {
             $this->db->getConnection()->rollBack();
             $_SESSION['flash'] = [
@@ -127,7 +115,7 @@ class StatusPageController extends BaseController {
             $this->redirect('/status-pages/add');
         }
     }
-    
+
     public function update($id) {
         $this->auth->requireLogin();
 
@@ -136,7 +124,7 @@ class StatusPageController extends BaseController {
             $this->redirect("/status-pages/$id/edit");
             return;
         }
-    
+
         $validator = new \Core\Validator();
         $rules = [
             'name' => ['required', 'min:1', 'max:255'],
@@ -146,7 +134,7 @@ class StatusPageController extends BaseController {
             'custom_domain' => ['max:255'],
             'monitor_ids' => []  // Made optional since it was causing validation failure
         ];
-    
+
         if (!$validator->validate($_POST, $rules)) {
             $_SESSION['flash'] = [
                 'type' => 'danger',
@@ -156,7 +144,7 @@ class StatusPageController extends BaseController {
             $this->redirect("/status-pages/$id/edit");
             return;
         }
-    
+
         $data = $validator->sanitize($_POST, [
             'name' => 'string',
             'slug' => 'string',
@@ -164,52 +152,36 @@ class StatusPageController extends BaseController {
             'custom_domain' => 'string'
         ]);
 
-    
+
         try {
             $this->db->getConnection()->beginTransaction();
-            
-            $sql = "UPDATE status_pages 
-                    SET name = ?, slug = ?, description = ?, is_public = ?, custom_domain = ?
+
+            $options = $this->displayOptions();
+            $sql = "UPDATE status_pages
+                    SET name = ?, slug = ?, description = ?, is_public = ?, custom_domain = ?,
+                        show_uptime = ?, show_bars = ?, show_response_time = ?, show_incidents = ?, show_error_details = ?
                     WHERE id = ?";
 
-            $this->db->query($sql, [
+            $this->db->query($sql, array_merge([
                 $data['name'],
                 $data['slug'],
                 $data['description'] ?? null,
                 isset($_POST['is_public']) ? 1 : 0,
                 $data['custom_domain'] ?? null,
-                $id
-            ]);
+            ], array_values($options), [$id]));
 
             $owns = $this->db->query("SELECT 1 FROM status_pages WHERE id = ?", [$id])->fetchColumn();
             if (!$owns) {
                 throw new \Exception('Status page not found');
             }
 
-            // Update monitor associations
-            $sql = "DELETE FROM status_page_monitors WHERE status_page_id = ?";
-            $this->db->query($sql, [$id]);
-            
-            $monitorIds = $this->existingMonitorIds((array)($_POST['monitor_ids'] ?? []));
-            if ($monitorIds) {
-                $values = array_fill(0, count($monitorIds), "(?, ?)");
-                $sql = "INSERT INTO status_page_monitors (status_page_id, monitor_id) VALUES " . 
-                       implode(', ', $values);
-                
-                $params = [];
-                foreach ($monitorIds as $monitorId) {
-                    $params[] = (int)$id;
-                    $params[] = $monitorId;
-                }
-                
-                $this->db->query($sql, $params);
-            }
-            
+            $this->saveMonitors((int)$id);
+
             $this->db->getConnection()->commit();
-            
+
             $_SESSION['flash'] = ['type' => 'success', 'message' => 'Status page updated successfully'];
             $this->redirect('/status-pages');
-            
+
         } catch (\Exception $e) {
             $this->db->getConnection()->rollBack();
             $_SESSION['flash'] = [
@@ -223,19 +195,34 @@ class StatusPageController extends BaseController {
     public function edit($id) {
         $this->auth->requireLogin();
         $page = $this->db->query("SELECT * FROM status_pages WHERE id = ?", [$id])->fetch();
-        
+
         if (!$page) {
             $this->error('Status page not found', 404);
         }
-        
-        $monitors = $this->db->query("SELECT id, name FROM monitors ORDER BY name ASC")->fetchAll();
-        
-        // Get selected monitors
-        $sql = "SELECT monitor_id FROM status_page_monitors WHERE status_page_id = ?";
-        $selectedMonitors = $this->db->query($sql, [$id])->fetchAll(\PDO::FETCH_COLUMN);
-        
+
+        $rows = $this->db->query(
+            "SELECT monitor_id, display_name, description, show_link, sort_order
+             FROM status_page_monitors WHERE status_page_id = ? ORDER BY sort_order, monitor_id",
+            [$id]
+        )->fetchAll();
+        $display = [];
+        foreach ($rows as $row) {
+            $display[(int)$row['monitor_id']] = $row;
+        }
+        $selectedMonitors = array_keys($display);
+
+        // Monitors on the page first, in page order; the rest alphabetically.
+        $monitors = $this->db->query("SELECT id, name, type, url FROM monitors ORDER BY name ASC")->fetchAll();
+        $rank = array_flip($selectedMonitors);
+        usort($monitors, function ($a, $b) use ($rank) {
+            $ra = $rank[(int)$a['id']] ?? PHP_INT_MAX;
+            $rb = $rank[(int)$b['id']] ?? PHP_INT_MAX;
+            return $ra <=> $rb ?: strcasecmp($a['name'], $b['name']);
+        });
+
         $this->view('status-pages/edit', [
             'page' => $page,
+            'display' => $display,
             'monitors' => $monitors,
             'selectedMonitors' => $selectedMonitors,
             'isNew' => false,
@@ -252,21 +239,21 @@ class StatusPageController extends BaseController {
             return;
         }
 
-        
+
         try {
             $this->db->getConnection()->beginTransaction();
-            
+
             // Delete monitor associations
             $sql = "DELETE spm FROM status_page_monitors spm
                     JOIN status_pages sp ON sp.id = spm.status_page_id
                     WHERE sp.id = ?";
             $this->db->query($sql, [$id]);
-            
+
             // Delete status page
             $result = $this->db->query("DELETE FROM status_pages WHERE id = ?", [$id]);
-            
+
             $this->db->getConnection()->commit();
-            
+
             if ($result->rowCount() > 0) {
                 $_SESSION['flash'] = [
                     'type' => 'success',
@@ -285,8 +272,45 @@ class StatusPageController extends BaseController {
                 'message' => 'Failed to delete status page: ' . $e->getMessage()
             ];
         }
-        
+
         $this->redirect('/status-pages');
+    }
+
+    /** Page-level display switches from the form, in column order. */
+    private function displayOptions(): array {
+        $out = [];
+        foreach (['show_uptime', 'show_bars', 'show_response_time', 'show_incidents', 'show_error_details'] as $key) {
+            $out[$key] = isset($_POST[$key]) ? 1 : 0;
+        }
+        return $out;
+    }
+
+    /** Replace the page's monitors with the selected ones, in the submitted order, with their public details. */
+    private function saveMonitors(int $pageId): void {
+        $this->db->query("DELETE FROM status_page_monitors WHERE status_page_id = ?", [$pageId]);
+
+        $selected = $this->existingMonitorIds((array)($_POST['monitor_ids'] ?? []));
+        if (!$selected) {
+            return;
+        }
+        $order = array_values(array_unique(array_map('intval', (array)($_POST['order'] ?? []))));
+        $ordered = array_values(array_intersect($order, $selected));
+        $ordered = array_merge($ordered, array_values(array_diff($selected, $ordered)));
+        $details = (array)($_POST['display'] ?? []);
+        $clean = function ($value, int $max) {
+            $value = trim(preg_replace('/\s+/u', ' ', (string)$value));
+            return $value === '' ? null : mb_substr($value, 0, $max);
+        };
+
+        foreach ($ordered as $position => $monitorId) {
+            $d = (array)($details[$monitorId] ?? []);
+            $this->db->query(
+                "INSERT INTO status_page_monitors (status_page_id, monitor_id, display_name, description, show_link, sort_order)
+                 VALUES (?, ?, ?, ?, ?, ?)",
+                [$pageId, $monitorId, $clean($d['name'] ?? '', 255), $clean($d['description'] ?? '', 255),
+                 !empty($d['link']) ? 1 : 0, $position + 1]
+            );
+        }
     }
 
     /** Keep only IDs of monitors that exist. */
@@ -312,14 +336,15 @@ class StatusPageController extends BaseController {
         }
 
         $monitors = $this->db->query(
-            "SELECT m.id, m.name, m.created_at,
-                    ms.current_status, ms.status_since, ms.stats_date,
+            "SELECT m.id, COALESCE(spm.display_name, m.name) AS name, m.type, m.url, m.created_at,
+                    spm.description AS public_description, spm.show_link,
+                    ms.current_status, ms.status_since, ms.stats_date, ms.last_response_time,
                     ms.daily_uptime_percentage AS todays_uptime
              FROM status_page_monitors spm
              JOIN monitors m ON m.id = spm.monitor_id
              LEFT JOIN monitor_status ms ON ms.monitor_id = m.id
              WHERE spm.status_page_id = ? AND m.active = 1
-             ORDER BY m.name ASC",
+             ORDER BY spm.sort_order ASC, m.name ASC",
             [$page['id']]
         )->fetchAll();
 
@@ -377,8 +402,31 @@ class StatusPageController extends BaseController {
         }
         unset($monitor);
 
+        // Public names (a page can rename a monitor) for incidents, notices and maintenance.
+        $publicName = [];
+        foreach ($monitors as $monitor) {
+            $publicName[(int)$monitor['id']] = $monitor['name'];
+        }
+
+        // Average response time over the last 24 hours, if the page shows it.
+        if (!empty($page['show_response_time']) && $publicName) {
+            $in = implode(',', array_fill(0, count($publicName), '?'));
+            $avg = $this->db->query(
+                "SELECT monitor_id, SUM(response_total) / NULLIF(SUM(checks), 0) AS avg_ms
+                 FROM monitor_hourly
+                 WHERE monitor_id IN ($in) AND hour >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+                 GROUP BY monitor_id",
+                array_keys($publicName)
+            )->fetchAll(\PDO::FETCH_KEY_PAIR);
+            foreach ($monitors as &$monitor) {
+                $value = $avg[$monitor['id']] ?? null;
+                $monitor['avg_response'] = $value !== null ? (int)round((float)$value) : null;
+            }
+            unset($monitor);
+        }
+
         $incidents = $this->db->query(
-            "SELECT m.name AS monitor_name, mi.started_at, mi.ended_at, mi.error_message, mi.duration_seconds
+            "SELECT mi.monitor_id, m.name AS monitor_name, mi.started_at, mi.ended_at, mi.error_message, mi.duration_seconds
              FROM monitor_incidents mi
              JOIN status_page_monitors spm ON spm.monitor_id = mi.monitor_id
              JOIN monitors m ON m.id = mi.monitor_id
@@ -390,6 +438,7 @@ class StatusPageController extends BaseController {
         )->fetchAll();
 
         foreach ($incidents as &$incident) {
+            $incident['monitor_name'] = $publicName[(int)$incident['monitor_id']] ?? $incident['monitor_name'];
             $incident['duration_seconds'] = $incident['ended_at']
                 ? (int)$incident['duration_seconds']
                 : Time::secondsSince($incident['started_at']);
@@ -421,6 +470,14 @@ class StatusPageController extends BaseController {
                 $ids
             )->fetchAll();
         }
+        foreach ($maintenance as &$w) {
+            $w['monitor_name'] = $publicName[(int)$w['monitor_id']] ?? $w['monitor_name'];
+        }
+        unset($w);
+        foreach ($notices as &$n) {
+            $n['monitor_name'] = $publicName[(int)$n['monitor_id']] ?? $n['monitor_name'];
+        }
+        unset($n);
         $inMaintenance = [];
         foreach ($maintenance as $w) {
             if ((int)$w['is_active'] === 1) {
